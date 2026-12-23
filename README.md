@@ -9,7 +9,7 @@ The interface relies on intuitive **Touch Gestures**:
 | Action | Gesture | Function |
 | :--- | :--- | :--- |
 | **Switch App** | **Swipe UP / DOWN** | Cycle between **Weather** ↔ **Bus** ↔ **Crypto/Stocks** |
-| **Switch Page** | **Swipe LEFT / RIGHT** | **Weather**: Next/Prev City |
+| **Switch Page** | **Swipe LEFT / RIGHT** | **Weather**: Next/Prev City <br> **Stocks**: Bus / Weather (up/down scrolls a list that doesn't fit) |
 | **Switch Station**| **Tap Screen (Bus)** | **Bus**: Next Bus Stop |
 | **Toggle View** | **Tap Screen (Weather)** | **Weather**: Cycle Views (Current → Hourly → Daily) |
 | **Refresh Now** | **Long-press screen** | Refreshes the current app immediately |
@@ -26,18 +26,18 @@ The interface relies on intuitive **Touch Gestures**:
     *   **Hourly**: Scrollable 12-row forecast: every 3 hours over the next 36h (OWM) or every 2 hours over 24h (Open-Meteo).
     *   **Daily**: 7-day forecast with high/low temps and mid-day icons. With OWM, today's full-day high/low, UV and the days beyond OWM's range come from one extra Open-Meteo request.
 2.  **TMB Bus Tracker**:
-    *   **Real-time Arrivals**: Minutes to arrival, counting down between fetches; "Due" when the bus is arriving.
+    *   **Real-time Arrivals**: Minutes to arrival, counting down between fetches; "Due" when the bus is arriving. Without new data, buses drop off the list as they pass and the screen says since when there is no live data.
     *   **Instant Fetch**: Triggers fresh data immediately upon swiping to the screen or tapping to switch stations.
 
 3.  **Stock/Crypto Ticker**:
     *   **Real-time Prices**: Yahoo Finance Public API (No API key required).
     *   **Trend Tracking**: Green/Red indicators for price changes.
-    *   **Clean List**: Scrollable view of all configured symbols.
+    *   **Clean List**: Scrollable view of all configured symbols. If a quote can't be fetched, the previous one stays, marked "old".
 
 4.  **Hardware Support**:
     *   **Display**: CYD (Cheap Yellow Display) - ESP32-2432S024C.
     *   **Touch**: CST816S Capacitive Touch (Gestures + Taps).
-    *   **Night mode** (optional): Screen off between set hours; tap to wake it for 30 s.
+    *   **Night mode** (optional): Screen and status LED off between set hours; tap to wake them for 30 s.
 
 5.  **Reliability**:
     *   **WiFi recovery**: A lost connection is retried every 15 s, fully re-established after 2 minutes, and the clock restarts cleanly after 10 minutes offline. Nothing is fetched while offline; everything stale refreshes as soon as WiFi is back.
@@ -93,9 +93,9 @@ No need to edit code! Configure everything via the web interface.
     -   **City & Bus Stop**: Set your location (comma-separated for multiple cities/stops, max 5 each). To add a country code, separate cities with `;` instead, e.g. `Paris,FR;London,GB`.
     -   **Stocks**: Comma-separated Yahoo Finance symbols (e.g., `AAPL,BTC-USD,GRF.MC`).
     -   **Lighting**:
-        -   **Night Mode** (optional): Turns the screen off between the set hours. A tap turns it on for 30 seconds; that first tap only wakes it.
+        -   **Night Mode** (optional): Turns the screen and the status LED off between the set hours. A tap turns them on for 30 seconds; that first tap only wakes it.
     -   **Timezone**: Select your local time.
-    -   **LED Brightness**: Set RGB LED intensity (Low/Medium/High).
+    -   **LED Brightness**: Set RGB LED intensity (Off/Low/Medium/High).
     -   **API Keys**: Enter your TMB App ID/Key and (optionally) OpenWeatherMap API Key. Without an OWM key, weather comes from Open-Meteo and AQI is not shown.
     -   **Settings & OTA Password** (optional, recommended): Protects this page (HTTP basic auth, user `admin`) and OTA updates. Can also be set in the first-time WiFi setup portal.
     -   **Status**: the bottom of the page shows firmware build, uptime, last reset reason, WiFi signal and drops, free memory and task stack headroom. The serial log prints the same as a `MON:` line every minute, with warnings when memory or stack runs low.

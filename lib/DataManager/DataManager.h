@@ -49,6 +49,11 @@ public:
   static bool getBusData(BusData &out);
   static bool getStockData(std::vector<StockItem> &out);
 
+  // Hand the visible city / stop to the UI from the cache (picked up by the
+  // getters above). Safe from any task and never waits for the network.
+  static void publishVisibleCity();
+  static void publishVisibleBus();
+
   // Trigger updates manually (e.g. from UI)
   static void triggerBusUpdate();
   static void triggerWeatherUpdate(); // Visible city, ignores backoff
@@ -67,7 +72,7 @@ public:
 private:
   static void networkTask(void *parameter); // The background loop
 
-  static SemaphoreHandle_t dataMutex;
+  static SemaphoreHandle_t dataMutex; // Guards State and Caches below
 
   // State
   static WeatherData weatherData;
@@ -90,7 +95,8 @@ private:
   static std::atomic<bool> manualWeatherTrigger;
   static std::atomic<bool> manualStockTrigger;
 
-  // Caches
+  // Caches: written by the network task under dataMutex, so it may read them
+  // without; other tasks need the mutex
   static std::vector<CityWeatherCache> cityCaches;
   static std::vector<BusStopCache> busCaches;
 };

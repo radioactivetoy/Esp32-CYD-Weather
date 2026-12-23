@@ -8,6 +8,9 @@
 
 class NetworkManager {
 public:
+  // Reads the saved settings and sets the time zone. Call first in setup():
+  // night mode and the LED need them before WiFi is up.
+  static void loadSettings();
   static void begin();
   static void reset();
 
@@ -53,7 +56,8 @@ private:
   static String busStop;
   static String appId;
   static String appKey;
-  static String timezone;
+  static String timezone;     // POSIX rule
+  static String timezoneName; // "Europe/Madrid"; empty if never saved
   static bool nightMode;
   static int nightStart;
   static int nightEnd;

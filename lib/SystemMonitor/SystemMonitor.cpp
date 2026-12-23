@@ -40,10 +40,18 @@ Stats read() {
 // Written by the WiFi event task, read elsewhere
 static std::atomic<uint32_t> disconnects{0};
 static std::atomic<uint8_t> lastReason{0};
+static std::atomic<bool> connected{false};
 
 void begin() {
+  connected = WiFi.status() == WL_CONNECTED;
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { connected = true; },
+               ARDUINO_EVENT_WIFI_STA_GOT_IP);
   WiFi.onEvent(
       [](WiFiEvent_t, WiFiEventInfo_t info) {
+        // Failed reconnect attempts raise this event too: only count the loss
+        // of a working connection, and keep the reason for that
+        if (!connected.exchange(false))
+          return;
         disconnects++;
         lastReason = info.wifi_sta_disconnected.reason;
       },

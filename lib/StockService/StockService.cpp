@@ -3,19 +3,22 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
-#include <esp_task_wdt.h>
 
 std::vector<StockItem> StockService::getQuotes(const String &symbols) {
   std::vector<StockItem> items;
 
   // Symbols are comma separated: "AAPL,MSFT,BTC-USD,GRF.MC"
   for (const String &symbol : NetUtils::splitList(symbols, ',', 20)) {
-    if (WiFi.status() != WL_CONNECTED)
-      break;
+    StockItem item;
+    item.symbol = symbol;
+    if (WiFi.status() != WL_CONNECTED) {
+      items.push_back(item);
+      continue;
+    }
 
-    // Each symbol is a separate blocking HTTPS round trip; keep the network
-    // task's watchdog happy between them.
-    esp_task_wdt_reset();
+    // Each symbol is a separate blocking HTTPS round trip; between them, keep
+    // the network task's watchdog happy and answer the settings page.
+    NetUtils::betweenRequests();
 
     WiFiClientSecure client;
     client.setInsecure();
@@ -54,15 +57,12 @@ std::vector<StockItem> StockService::getQuotes(const String &symbols) {
           prevClose = meta["chartPreviousClose"];
 
         if (price != 0.0f) {
-          StockItem item;
-          item.symbol = symbol;
           item.currency = meta["currency"] | "";
           item.price = price;
           item.changePercent =
               (prevClose != 0.0f) ? ((price - prevClose) / prevClose) * 100.0f
                                   : 0.0f;
           item.isValid = true;
-          items.push_back(item);
           Serial.printf("STOCK: Parsed %s -> %.2f %s (%.2f%%)\n",
                         symbol.c_str(), price, item.currency.c_str(),
                         item.changePercent);
@@ -79,6 +79,7 @@ std::vector<StockItem> StockService::getQuotes(const String &symbols) {
     } else {
       Serial.printf("STOCK: Connection Failed for %s\n", symbol.c_str());
     }
+    items.push_back(item);
     http.end();
     client.stop();
   }

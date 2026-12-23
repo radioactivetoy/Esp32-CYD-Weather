@@ -1,5 +1,6 @@
 #include "LedController.h"
 #include "NetworkManager.h"
+#include <atomic>
 
 // CYD RGB LED Pins (Active LOW on many boards, let's assume Active LOW)
 // R=4, G=16, B=17
@@ -7,7 +8,10 @@
 #define PIN_GREEN 16
 #define PIN_BLUE 17
 
-void LedController::begin() {
+// Wanted colour as 0xRRGGBB, already scaled to the brightness setting
+static std::atomic<uint32_t> wanted{0};
+
+void LedController::begin(bool colorTest) {
   pinMode(PIN_RED, OUTPUT);
   pinMode(PIN_GREEN, OUTPUT);
   pinMode(PIN_BLUE, OUTPUT);
@@ -17,40 +21,52 @@ void LedController::begin() {
   digitalWrite(PIN_GREEN, HIGH);
   digitalWrite(PIN_BLUE, HIGH);
 
+  if (!colorTest)
+    return;
   Serial.println("LED: Test RED...");
-  setRGB(255, 0, 0);
+  write(0x200000);
   delay(500);
   Serial.println("LED: Test GREEN...");
-  setRGB(0, 255, 0);
+  write(0x002000);
   delay(500);
   Serial.println("LED: Test BLUE...");
-  setRGB(0, 0, 255);
+  write(0x000020);
   delay(500);
   Serial.println("LED: Test OFF...");
-  setRGB(0, 0, 0);
+  write(0);
   delay(200);
 }
 
 void LedController::setRGB(uint8_t r, uint8_t g, uint8_t b) {
   // Dimming Logic: Scale down input 0-255 based on preference
-  // Active Low: 255 = OFF, 0 = Full ON.
-  // We want to map: Input 0 -> 255 (OFF), Input 255 -> 255 - (255/Divisor)
-
   int divisor = 8; // Default Medium (12%)
   String bright = NetworkManager::getLedBrightness();
   if (bright == "high")
     divisor = 1; // 100%
   else if (bright == "low")
     divisor = 32; // ~3%
+  else if (bright == "off")
+    divisor = 256; // Every channel ends up 0
   // else medium or unknown -> 8
 
-  int dim_r = r / divisor;
-  int dim_g = g / divisor;
-  int dim_b = b / divisor;
+  wanted = ((uint32_t)(r / divisor) << 16) | ((uint32_t)(g / divisor) << 8) |
+           (uint32_t)(b / divisor);
+}
 
-  analogWrite(PIN_RED, 255 - dim_r);
-  analogWrite(PIN_GREEN, 255 - dim_g);
-  analogWrite(PIN_BLUE, 255 - dim_b);
+void LedController::write(uint32_t levels) {
+  // Active Low: 255 = OFF, 0 = Full ON
+  analogWrite(PIN_RED, 255 - ((levels >> 16) & 0xFF));
+  analogWrite(PIN_GREEN, 255 - ((levels >> 8) & 0xFF));
+  analogWrite(PIN_BLUE, 255 - (levels & 0xFF));
+}
+
+void LedController::apply(bool screenOn) {
+  static uint32_t shown = 0; // begin() leaves the LED off
+  uint32_t levels = screenOn ? wanted.load() : 0;
+  if (levels == shown)
+    return;
+  shown = levels;
+  write(levels);
 }
 
 bool LedController::isRain(int code) { return (code >= 51); }

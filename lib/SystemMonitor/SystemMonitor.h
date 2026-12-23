@@ -30,7 +30,7 @@ String formatUptime(uint32_t seconds); // "3d 04:12"
 const char *resetReason();
 
 // WiFi disconnect counting. begin() registers the WiFi event handler; call
-// it once before connecting.
+// it once, after the first connection.
 void begin();
 uint32_t wifiDisconnects();         // Since boot
 const char *lastDisconnectReason(); // "none" until the first drop

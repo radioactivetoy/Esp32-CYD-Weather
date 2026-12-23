@@ -12,6 +12,9 @@ struct DailyForecast {
   float minTemp = 0;
   int weatherCode = -1; // WMO code, -1 = unknown
   float pop = 0;        // Probability of Precipitation (0..1)
+  // OWM only: number of 3-hour slots behind this day. Fewer than 8 means the
+  // high/low cover only part of the day.
+  uint8_t slots = 0;
 };
 
 struct HourlyForecast {
@@ -65,7 +68,7 @@ private:
                                      const String &apiKey);
   static bool updateCurrentWeatherOWM(WeatherData &data, float lat, float lon,
                                       const String &apiKey);
-  // OWM only: UV, full-day "today" high/low and the days OWM lacks
+  // OWM only: UV, and full-day figures for days OWM lacks or covers in part
   static void supplementOpenMeteoDaily(WeatherData &data, float lat,
                                        float lon);
   static void updateAirQualityOWM(WeatherData &data, float lat, float lon,
