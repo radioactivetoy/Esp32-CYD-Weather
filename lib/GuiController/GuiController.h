@@ -26,6 +26,9 @@ public:
                               int anim = -1);
 
   static void update(); // Main loop driver
+  // Replaces the visible screen (and deletes it). anim: 0 none, 1 / -1 new
+  // screen from the right / left, 2 / -2 from the top / bottom, 3 view change.
+  static void loadScreen(lv_obj_t *scr, int anim);
   static void showLoadingScreen(const char *msg = nullptr);
   static void requestRefresh(); // Deferred refresh of the active screen
   static void updateTime();                        // Efficient clock update
@@ -107,8 +110,6 @@ private:
   enum PendingScreen { SCREEN_NONE, SCREEN_WEATHER, SCREEN_BUS, SCREEN_STOCK };
   static PendingScreen pendingScreenChange;
   static int pendingScreenAnim;
-  static bool screenAnimRunning; // A transition must finish before the next one
-  static uint32_t screenAnimStart;
   static int pendingCitySwipeAnim; // -1/1 captured on swipe, consumed by requestRefresh
   static void applyPendingScreenChange();
 

@@ -128,11 +128,5 @@ void StockView::show(const std::vector<StockItem> &data, int anim) {
     GuiController::trackListScroll(list, 1);
   }
 
-  lv_scr_load_anim_t anim_type = LV_SCR_LOAD_ANIM_NONE;
-  if (anim == 2)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_BOTTOM;
-  else if (anim == -2)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_TOP;
-
-  lv_scr_load_anim(new_scr, anim_type, (anim == 0) ? 0 : 300, 0, true);
+  GuiController::loadScreen(new_scr, anim);
 }
