@@ -173,6 +173,7 @@ void DataManager::publishVisibleBus() {
       busData = BusData();
       busData.stopCode = b.id;
     }
+    busData.walkMinutes = NetworkManager::getWalkMinutes(idx);
     busDataUpdated = true;
   }
   xSemaphoreGive(dataMutex);
@@ -301,6 +302,12 @@ void DataManager::networkTask(void *parameter) {
       // An empty "no buses" response carries no stop name; keep the old one.
       if (temp.stopName.isEmpty())
         temp.stopName = b.data.stopName;
+      // With more buses than rows, the ones too close to reach on foot make
+      // way for later ones.
+      const int walkSeconds = NetworkManager::getWalkMinutes(idx) * 60;
+      while (temp.arrivals.size() > (size_t)BusView::MAX_ROWS &&
+             temp.arrivals.front().seconds < walkSeconds)
+        temp.arrivals.erase(temp.arrivals.begin());
       temp.lastUpdate = t;
       xSemaphoreTake(dataMutex, portMAX_DELAY);
       b.data = temp;

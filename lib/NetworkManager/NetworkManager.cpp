@@ -13,6 +13,7 @@ Preferences NetworkManager::prefs;
 bool NetworkManager::shouldSaveConfig = false;
 String NetworkManager::city = "Barcelona";
 String NetworkManager::busStop = "2156";
+String NetworkManager::walkTimes = "";
 String NetworkManager::appId = "";
 String NetworkManager::appKey = "";
 String NetworkManager::timezone = "CET-1CEST,M3.5.0,M10.5.0/3";
@@ -35,6 +36,20 @@ std::vector<String> NetworkManager::getBusStops() {
   if (stops.empty())
     stops.push_back("2156"); // Default
   return stops;
+}
+
+int NetworkManager::getWalkMinutes(size_t stopIndex) {
+  // Not splitList: an empty entry means "no walking time", not "skip"
+  int start = 0;
+  for (size_t i = 0; i < stopIndex; i++) {
+    start = walkTimes.indexOf(',', start) + 1;
+    if (start == 0)
+      return 0; // Fewer entries than stops
+  }
+  int end = walkTimes.indexOf(',', start);
+  if (end < 0)
+    end = walkTimes.length();
+  return constrain(walkTimes.substring(start, end).toInt(), 0, 60);
 }
 
 std::vector<String> NetworkManager::getCities() {
@@ -377,6 +392,10 @@ void NetworkManager::handleRoot() {
   input("Bus stops", "busStop", busStop, "text", "inputmode=\"numeric\"");
   hint("TMB stop codes, up to 5, comma separated. Tap the bus screen to "
        "switch.");
+  input("Walk to each stop (minutes)", "walkTimes", walkTimes, "text",
+        "placeholder=\"5,8\"");
+  hint("Same order as the stops, comma separated. Each bus then shows when "
+       "to leave. Optional: 5,,8 skips the second stop.");
   page.add("</section>");
 
   section("Stocks");
@@ -479,11 +498,13 @@ void NetworkManager::handleSave() {
   if (server.hasArg("city") && server.hasArg("busStop")) {
     city = server.arg("city");
     busStop = server.arg("busStop");
+    walkTimes = server.arg("walkTimes");
     appId = server.arg("appId");
     appKey = server.arg("appKey");
     owmApiKey = server.arg("owmApiKey");
     city.trim();
     busStop.trim();
+    walkTimes.trim();
     appId.trim();
     appKey.trim();
     owmApiKey.trim();
@@ -505,6 +526,7 @@ void NetworkManager::handleSave() {
     prefs.begin("weather_cfg", false);
     prefs.putString("city", city);
     prefs.putString("busStop", busStop);
+    prefs.putString("walkTimes", walkTimes);
     prefs.putString("app_id", appId);
     prefs.putString("app_key", appKey);
     prefs.putString("owmApiKey", owmApiKey);
@@ -566,6 +588,7 @@ void NetworkManager::loadSettings() {
   prefs.begin("weather_cfg", false);
   city = prefs.getString("city", "Barcelona");
   busStop = prefs.getString("busStop", "2156");
+  walkTimes = prefs.getString("walkTimes", "");
   appId = prefs.getString("app_id", "");
   appKey = prefs.getString("app_key", "");
 
