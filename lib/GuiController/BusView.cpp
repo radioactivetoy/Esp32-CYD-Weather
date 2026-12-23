@@ -295,13 +295,5 @@ void BusView::show(const BusData &data, int anim) {
     tick(); // Fills in the ETAs; the message shows only when no row does
   }
 
-  lv_scr_load_anim_t anim_type = LV_SCR_LOAD_ANIM_NONE;
-  if (anim == 1)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_LEFT;
-  else if (anim == 2)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_BOTTOM;
-  else if (anim == -2)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_TOP;
-
-  lv_scr_load_anim(new_scr, anim_type, (anim == 0) ? 0 : 300, 0, true);
+  GuiController::loadScreen(new_scr, anim);
 }

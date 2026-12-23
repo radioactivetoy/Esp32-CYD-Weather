@@ -18,11 +18,25 @@ static const uint32_t drawBufLines = 30;
 static lv_color_t buf[screenWidth * drawBufLines];
 TFT_eSPI tft = TFT_eSPI();
 
+// Scroll position to set together with the next pixels, -1 = none
+static int pendingScroll = -1;
+
+// The panel shows its memory from this row on, wrapping around at the end
+static void setPanelScroll(uint16_t row) {
+  tft.writecommand(ILI9341_VSCRSADD);
+  tft.writedata(row >> 8);
+  tft.writedata(row & 0xFF);
+}
+
 void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area,
                    lv_color_t *color_p) {
   uint32_t w = (area->x2 - area->x1 + 1);
   uint32_t h = (area->y2 - area->y1 + 1);
   tft.startWrite();
+  if (pendingScroll >= 0) { // Right before the pixels, so no gap is visible
+    setPanelScroll(pendingScroll);
+    pendingScroll = -1;
+  }
   tft.setAddrWindow(area->x1, area->y1, w, h);
   tft.pushColors((uint16_t *)&color_p->full, w * h, true);
   tft.endWrite();
@@ -60,8 +74,6 @@ String GuiController::pendingMsg = "";
 volatile bool GuiController::needsUpdate = false;
 GuiController::PendingScreen GuiController::pendingScreenChange = GuiController::SCREEN_NONE;
 int GuiController::pendingScreenAnim = 0;
-bool GuiController::screenAnimRunning = false;
-uint32_t GuiController::screenAnimStart = 0;
 int GuiController::pendingCitySwipeAnim = 0;
 SemaphoreHandle_t GuiController::guiMutex = NULL;
 WeatherData GuiController::cachedWeather;
@@ -85,7 +97,12 @@ static int scrollKey = -1;
 
 static bool touchDown = false;
 static uint32_t touchReleasedAt = 0;
-static const uint32_t SCREEN_ANIM_MS = 350; // 300ms anim + 50ms buffer
+static const uint32_t SLIDE_MS = 300;
+static const lv_coord_t SLIDE_STEP = 20; // Pixels; divides 240 and 320
+static_assert(screenWidth % SLIDE_STEP == 0 && screenHeight % SLIDE_STEP == 0,
+              "A slide must end exactly at the screen edge");
+static_assert(screenHeight * SLIDE_STEP <= screenWidth * drawBufLines,
+              "A slide step must fit the draw buffer");
 static const uint32_t TOUCH_SETTLE_MS = 250; // After release, before rebuild
 
 // A data source counts as stale (red dot) once it is this much older than
@@ -238,12 +255,6 @@ void GuiController::update() {
 void GuiController::applyPendingScreenChange() {
   if (pendingScreenChange == SCREEN_NONE)
     return;
-  // Wait for any ongoing screen transition animation to finish before
-  // starting another. Calling lv_scr_load_anim while an anim is active
-  // corrupts LVGL's internal screen/event state and causes LoadProhibited.
-  if (screenAnimRunning && millis() - screenAnimStart < SCREEN_ANIM_MS)
-    return;
-  screenAnimRunning = false;
   // Data refreshes (anim 0) wait until the finger is off the screen, so a
   // rebuild never deletes the object being pressed. User navigation (swipe,
   // tap with an animation) applies immediately.
@@ -253,10 +264,6 @@ void GuiController::applyPendingScreenChange() {
   PendingScreen toShow = pendingScreenChange;
   int anim = pendingScreenAnim;
   pendingScreenChange = SCREEN_NONE;
-  if (anim != 0) {
-    screenAnimRunning = true;
-    screenAnimStart = millis();
-  }
   switch (toShow) {
   case SCREEN_WEATHER:
     showWeatherScreen(cachedWeather, anim);
@@ -270,6 +277,64 @@ void GuiController::applyPendingScreenChange() {
   default:
     break;
   }
+}
+
+// Drawing a full screen takes ~100 ms, too slow to redraw it for every frame
+// of a slide. Instead every part of the new screen is drawn exactly once:
+// - Up/down: the panel itself scrolls the old picture away (it can only
+//   scroll in this direction), and only the strip that appears is drawn.
+// - Left/right/tap: the new screen uncovers from the side, strip by strip.
+// Returns when the transition is done (~SLIDE_MS).
+void GuiController::loadScreen(lv_obj_t *scr, int anim) {
+  // Deletes the old screen; its picture stays on the panel
+  lv_scr_load_anim(scr, LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
+  if (anim == 0)
+    return; // Drawn by the next lv_timer_handler()
+
+  // A finger still down belongs to the old screen: one swipe, one slide
+  for (lv_indev_t *i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i))
+    lv_indev_wait_release(i);
+
+  lv_disp_t *disp = lv_disp_get_default();
+  lv_obj_update_layout(scr);
+  _lv_inv_area(disp, NULL); // Forget the pending full redraw
+
+  const bool vertical = (anim == 2 || anim == -2);
+  const lv_coord_t length = vertical ? screenHeight : screenWidth;
+  uint32_t start = millis();
+  uint32_t drawMs = 0, maxMs = 0;
+
+  for (lv_coord_t done = SLIDE_STEP; done <= length; done += SLIDE_STEP) {
+    // -2 and -1 uncover from the low edge on, the others from the high one.
+    // Rows need no shifting: after the scroll, the panel shows each new row
+    // from its normal place in memory.
+    const lv_coord_t from = (anim < 0) ? done - SLIDE_STEP : length - done;
+    lv_area_t strip = {0, 0, screenWidth - 1, screenHeight - 1};
+    if (vertical) {
+      strip.y1 = from;
+      strip.y2 = from + SLIDE_STEP - 1;
+      pendingScroll = (anim < 0 ? done : length - done) % length;
+    } else {
+      strip.x1 = from;
+      strip.x2 = from + SLIDE_STEP - 1;
+    }
+
+    uint32_t t = millis();
+    _lv_inv_area(disp, &strip);
+    _lv_disp_refr_timer(NULL); // Draws the strip; unlike lv_refr_now(), runs
+                               // no animations, which would draw elsewhere
+    uint32_t ms = millis() - t;
+    drawMs += ms;
+    maxMs = max(maxMs, ms);
+
+    uint32_t due = SLIDE_MS * done / length;
+    uint32_t elapsed = millis() - start;
+    if (elapsed < due)
+      delay(due - elapsed);
+  }
+  Serial.printf("GUI: Slide: anim %d, %d steps in %u ms, drawing %u ms, "
+                "slowest step %u ms\n",
+                anim, length / SLIDE_STEP, millis() - start, drawMs, maxMs);
 }
 
 // --- DATA APPLICATION (called from the main loop) ---
