@@ -16,7 +16,6 @@ LV_FONT_DECLARE(lv_font_montserrat_20);
 static const int MAX_ROWS = BusView::MAX_ROWS;
 static lv_obj_t *liveLabels[MAX_ROWS];
 static int liveSeconds[MAX_ROWS];
-static lv_obj_t *liveDests[MAX_ROWS];
 static lv_obj_t *liveHints[MAX_ROWS]; // "Leave now"; only with a walking time
 static int liveWalkSeconds = 0;       // Walk to the stop; 0: not set
 static int liveCount = 0;
@@ -92,10 +91,10 @@ static void setEtaLabel(lv_obj_t *label, int seconds) {
   else
     snprintf(buf, sizeof(buf), "%d min", seconds / 60);
   lv_label_set_text(label, buf);
+  setTextColor(label, urgencyColor(seconds, Theme::TEXT));
 }
 
-// When to set off for the bus in this row. The urgency colour moves from the
-// arrival time to this line; a bus that can't be reached any more is dimmed.
+// When to set off for the bus in this row, coloured like the arrival times
 static void setLeaveHint(int row, int seconds) {
   int spare = seconds - liveWalkSeconds;
   bool missed = spare < 0;
@@ -110,9 +109,6 @@ static void setLeaveHint(int row, int seconds) {
 
   setTextColor(liveHints[row], missed ? Theme::TEXT_DIM
                                       : urgencyColor(spare, Theme::TEXT_DIM));
-  uint32_t rowColor = missed ? Theme::TEXT_DIM : Theme::TEXT;
-  setTextColor(liveLabels[row], rowColor);
-  setTextColor(liveDests[row], rowColor);
 }
 
 void BusView::updateEtas(const BusData &data) {
@@ -146,8 +142,6 @@ void BusView::tick() {
     setEtaLabel(liveLabels[i], seconds);
     if (liveWalkSeconds > 0)
       setLeaveHint(i, seconds);
-    else
-      setTextColor(liveLabels[i], urgencyColor(seconds, Theme::TEXT));
   }
   if (liveMessage) {
     setHidden(liveMessage, visible > 0);
@@ -288,7 +282,6 @@ void BusView::show(const BusData &data, int anim) {
       lv_obj_set_style_text_font(timeLbl, &Theme::body, 0);
       // No opacity pulse here: an LV_ANIM_REPEAT_INFINITE anim on a child
       // can fire after auto_del frees the old screen.
-      liveDests[liveCount] = dest;
       if (liveWalkSeconds > 0)
         liveHints[liveCount] =
             Theme::label(texts, "", &Theme::small, Theme::TEXT_DIM);
