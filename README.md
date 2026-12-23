@@ -27,6 +27,7 @@ The interface relies on intuitive **Touch Gestures**:
     *   **Daily**: 7-day forecast with high/low temps and mid-day icons. With OWM, today's full-day high/low, UV and the days beyond OWM's range come from one extra Open-Meteo request.
 2.  **TMB Bus Tracker**:
     *   **Real-time Arrivals**: Minutes to arrival, counting down between fetches; "Due" when the bus is arriving. Without new data, buses drop off the list as they pass and the screen says since when there is no live data.
+    *   **Leave Now** (optional): Set the walking time to each stop and every bus shows when to set off: "Leave in 4 min", "Leave now" or "Too late".
     *   **Instant Fetch**: Triggers fresh data immediately upon swiping to the screen or tapping to switch stations.
 
 3.  **Stock/Crypto Ticker**:
@@ -91,6 +92,7 @@ No need to edit code! Configure everything via the web interface.
     -   Open that IP in your browser.
 3.  **Customize**:
     -   **City & Bus Stop**: Set your location (comma-separated for multiple cities/stops, max 5 each). To add a country code, separate cities with `;` instead, e.g. `Paris,FR;London,GB`.
+    -   **Walk to each stop**: Minutes on foot, in the same order as the stops, e.g. `5,8`. Leave an entry empty (`5,,8`) or the whole field blank to turn the "leave now" line off.
     -   **Stocks**: Comma-separated Yahoo Finance symbols (e.g., `AAPL,BTC-USD,GRF.MC`).
     -   **Lighting**:
         -   **Night Mode** (optional): Turns the screen and the status LED off between the set hours. A tap turns them on for 30 seconds; that first tap only wakes it.
