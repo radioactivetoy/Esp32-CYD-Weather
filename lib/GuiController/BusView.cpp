@@ -153,6 +153,7 @@ void BusView::show(const BusData &data, int anim) {
   }
   Serial.println("BusView: Screen Created");
   lv_obj_clean(new_scr);
+  lv_obj_clear_flag(new_scr, LV_OBJ_FLAG_SCROLLABLE); // Leaves swipes to gestures
 
   // Take over the live countdown; the previous screen's labels are dropped
   liveScreen = new_scr;

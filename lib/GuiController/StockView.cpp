@@ -42,6 +42,7 @@ void StockView::show(const std::vector<StockItem> &data, int anim) {
     Serial.println("StockView: Screen create failed (out of mem)");
     return;
   }
+  lv_obj_clear_flag(new_scr, LV_OBJ_FLAG_SCROLLABLE); // Leaves swipes to gestures
 
   lv_obj_add_event_cb(new_scr, GuiController::handleGesture, LV_EVENT_GESTURE,
                       NULL);
