@@ -95,6 +95,40 @@ static const uint32_t WEATHER_STALE_MS = 20UL * 60000UL; // Refresh: 15 min
 static const uint32_t BUS_STALE_MS = 90000UL;            // Refresh: 60 s
 static const uint32_t STOCK_STALE_MS = 7UL * 60000UL;    // Refresh: 5 min
 
+// --- Slide smoothness log ---
+// Frames drawn during a transition, for the serial log: "GUI: Slide: ..."
+static const uint32_t SLIDE_LOG_MS = 600; // Covers the 300ms anim + the build
+static bool slideActive = false;
+static uint32_t slideStart = 0;
+static uint32_t slideFrames = 0;
+static uint32_t slideTotalMs = 0;
+static uint32_t slideMaxMs = 0;
+
+// LVGL calls this after every refresh with its duration and size
+static void onFrameDrawn(lv_disp_drv_t *, uint32_t ms, uint32_t px) {
+  // A slide or fade redraws the whole screen; ignore small updates
+  if (!slideActive || px < (uint32_t)screenWidth * screenHeight / 2)
+    return;
+  slideFrames++;
+  slideTotalMs += ms;
+  slideMaxMs = max(slideMaxMs, ms);
+}
+
+static void startSlideLog() {
+  slideFrames = slideTotalMs = slideMaxMs = 0;
+  slideStart = millis();
+  slideActive = true;
+}
+
+static void logSlide() {
+  if (!slideActive || millis() - slideStart < SLIDE_LOG_MS)
+    return;
+  slideActive = false;
+  if (slideFrames > 0)
+    Serial.printf("GUI: Slide: %u frames, avg %u ms, max %u ms\n", slideFrames,
+                  slideTotalMs / slideFrames, slideMaxMs);
+}
+
 static void onStatusDotDeleted(lv_event_t *e) {
   if (lv_event_get_target(e) == statusDot)
     statusDot = NULL;
@@ -201,6 +235,7 @@ void GuiController::init() {
   disp_drv.ver_res = screenHeight;
   disp_drv.flush_cb = my_disp_flush;
   disp_drv.draw_buf = &draw_buf;
+  disp_drv.monitor_cb = onFrameDrawn;
   lv_disp_drv_register(&disp_drv);
 
   Serial.println("GuiController: LVGL initialized. Standard fonts linked.");
@@ -229,6 +264,7 @@ void GuiController::update() {
   }
   updateWifiState();
   lv_timer_handler();
+  logSlide();
   // Apply any screen transition requested from within event callbacks.
   // Must run AFTER lv_timer_handler() to avoid re-entrant lv_scr_load_anim calls
   // which corrupt LVGL's internal event dispatch and cause LoadProhibited crashes.
@@ -256,6 +292,7 @@ void GuiController::applyPendingScreenChange() {
   if (anim != 0) {
     screenAnimRunning = true;
     screenAnimStart = millis();
+    startSlideLog();
   }
   switch (toShow) {
   case SCREEN_WEATHER:
