@@ -6,6 +6,18 @@
 // Small string helpers shared by the network-facing modules.
 namespace NetUtils {
 
+// Hook run by the services before each HTTPS request, so a chain of requests
+// (a city refresh, a list of stocks) doesn't hold up the rest of the network
+// task. DataManager sets it.
+inline void (*&requestHook())() {
+  static void (*hook)() = nullptr;
+  return hook;
+}
+inline void betweenRequests() {
+  if (requestHook())
+    requestHook()();
+}
+
 // Percent-encode everything except RFC 3986 unreserved characters.
 inline String urlEncode(const String &in) {
   static const char hex[] = "0123456789ABCDEF";

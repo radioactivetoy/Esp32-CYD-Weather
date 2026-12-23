@@ -1,6 +1,7 @@
 #include "DataManager.h"
 #include "GuiController.h"
 #include "LedController.h"
+#include "NetUtils.h"
 #include "NetworkManager.h"
 #include <esp_task_wdt.h> // Hardware Watchdog
 
@@ -139,6 +140,44 @@ void DataManager::triggerBusUpdate() { manualBusTrigger = true; }
 void DataManager::triggerWeatherUpdate() { manualWeatherTrigger = true; }
 void DataManager::triggerStockUpdate() { manualStockTrigger = true; }
 
+// --- PUBLISHING (cache -> UI) ---
+// The visible index is read under the mutex, so whichever task publishes last
+// always publishes what is on screen now. Without data yet, a placeholder that
+// only carries the name goes out, so the UI never shows another city's numbers.
+
+void DataManager::publishVisibleCity() {
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  size_t idx = GuiController::getCityIndex();
+  if (idx < cityCaches.size()) {
+    const CityWeatherCache &c = cityCaches[idx];
+    if (c.hasData) {
+      weatherData = c.data;
+    } else {
+      weatherData = s_emptyWeather;
+      weatherData.cityName =
+          c.resolvedName.length() > 0 ? c.resolvedName : c.cityName;
+    }
+    weatherDataUpdated = true;
+  }
+  xSemaphoreGive(dataMutex);
+}
+
+void DataManager::publishVisibleBus() {
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
+  size_t idx = GuiController::getBusIndex();
+  if (idx < busCaches.size()) {
+    const BusStopCache &b = busCaches[idx];
+    if (b.hasData) {
+      busData = b.data;
+    } else {
+      busData = BusData();
+      busData.stopCode = b.id;
+    }
+    busDataUpdated = true;
+  }
+  xSemaphoreGive(dataMutex);
+}
+
 // --- BACKGROUND TASK (The "Brain") ---
 void DataManager::networkTask(void *parameter) {
   while (dataMutex == NULL)
@@ -156,6 +195,12 @@ void DataManager::networkTask(void *parameter) {
   esp_task_wdt_init(NET_WDT_TIMEOUT_S, true);
   esp_task_wdt_add(NULL);
 
+  // Between chained requests, keep the watchdog fed and the settings page alive
+  NetUtils::requestHook() = []() {
+    esp_task_wdt_reset();
+    NetworkManager::handleClient();
+  };
+
   // Show the IP briefly: it's needed for the settings page and OTA uploads
   String fetchMsg = "Fetching weather...\n\nhttp://" +
                     WiFi.localIP().toString() + "\nweatherclock.local";
@@ -163,52 +208,22 @@ void DataManager::networkTask(void *parameter) {
 
   // --- INITIAL SETUP --- (config only changes via the web UI, which reboots)
   std::vector<String> cities = NetworkManager::getCities();
-  GuiController::setCityCount(cities.size());
+  std::vector<String> stopIds = NetworkManager::getBusStops();
+  xSemaphoreTake(dataMutex, portMAX_DELAY);
   cityCaches.resize(cities.size());
   for (size_t i = 0; i < cities.size(); i++)
     cityCaches[i].cityName = cities[i];
-
-  std::vector<String> stopIds = NetworkManager::getBusStops();
-  GuiController::setBusStopCount(stopIds.size());
   busCaches.resize(stopIds.size());
   for (size_t i = 0; i < stopIds.size(); i++)
     busCaches[i].id = stopIds[i];
+  xSemaphoreGive(dataMutex);
+  GuiController::setCityCount(cities.size());
+  GuiController::setBusStopCount(stopIds.size());
 
   const String owmKey = NetworkManager::getOwmApiKey();
   const String appId = NetworkManager::getAppId();
   const String appKey = NetworkManager::getAppKey();
   const String stockSymbols = NetworkManager::getStockSymbols();
-
-  // --- PUBLISHING (network task -> UI) ---
-
-  // Publish a city to the UI. Without data yet, publish a placeholder that
-  // only carries the name, so the UI never shows another city's numbers.
-  auto publishCity = [](int idx) {
-    const CityWeatherCache &c = cityCaches[idx];
-    xSemaphoreTake(dataMutex, portMAX_DELAY);
-    if (c.hasData) {
-      weatherData = c.data;
-    } else {
-      weatherData = s_emptyWeather;
-      weatherData.cityName =
-          c.resolvedName.length() > 0 ? c.resolvedName : c.cityName;
-    }
-    weatherDataUpdated = true;
-    xSemaphoreGive(dataMutex);
-  };
-
-  auto publishBus = [](int idx) {
-    const BusStopCache &b = busCaches[idx];
-    xSemaphoreTake(dataMutex, portMAX_DELAY);
-    if (b.hasData) {
-      busData = b.data;
-    } else {
-      busData = BusData();
-      busData.stopCode = b.id;
-    }
-    busDataUpdated = true;
-    xSemaphoreGive(dataMutex);
-  };
 
   // --- FETCHING (each performs network requests) ---
 
@@ -224,9 +239,13 @@ void DataManager::networkTask(void *parameter) {
 
     bool ok = true;
     if (!c.hasCoords) {
+      String resolved;
       ok = WeatherService::lookupCoordinates(c.cityName, c.lat, c.lon,
-                                             c.resolvedName, owmKey);
+                                             resolved, owmKey);
       c.hasCoords = ok;
+      xSemaphoreTake(dataMutex, portMAX_DELAY);
+      c.resolvedName = resolved;
+      xSemaphoreGive(dataMutex);
       esp_task_wdt_reset();
     }
 
@@ -240,9 +259,11 @@ void DataManager::networkTask(void *parameter) {
     if (ok) {
       temp.cityName = c.resolvedName.length() > 0 ? c.resolvedName : c.cityName;
       temp.lastUpdate = t;
+      xSemaphoreTake(dataMutex, portMAX_DELAY);
       c.data = temp;
       c.lastUpdate = t;
       c.hasData = true;
+      xSemaphoreGive(dataMutex);
       c.failCount = 0;
       Serial.println("NETWORK: Weather Update Success");
       if (idx == 0)
@@ -258,7 +279,7 @@ void DataManager::networkTask(void *parameter) {
     // Publish if visible, also on failure: clears the yellow dot and, on
     // boot, replaces the loading screen with the (placeholder) weather screen.
     if (idx == GuiController::getCityIndex())
-      publishCity(idx);
+      publishVisibleCity();
   };
 
   auto fetchBus = [&](int idx) {
@@ -281,9 +302,11 @@ void DataManager::networkTask(void *parameter) {
       if (temp.stopName.isEmpty())
         temp.stopName = b.data.stopName;
       temp.lastUpdate = t;
+      xSemaphoreTake(dataMutex, portMAX_DELAY);
       b.data = temp;
       b.lastUpdate = t;
       b.hasData = true;
+      xSemaphoreGive(dataMutex);
       b.failCount = 0;
       Serial.println("NETWORK: Bus Update Success");
     } else {
@@ -295,7 +318,7 @@ void DataManager::networkTask(void *parameter) {
     }
 
     if (idx == GuiController::getBusIndex())
-      publishBus(idx); // Also on failure, to clear the yellow dot
+      publishVisibleBus(); // Also on failure, to clear the yellow dot
   };
 
   uint32_t lastStockUpdate = 0;
@@ -308,11 +331,27 @@ void DataManager::networkTask(void *parameter) {
     std::vector<StockItem> items = StockService::getQuotes(stockSymbols);
     isUpdatingStock = false;
 
-    xSemaphoreTake(dataMutex, portMAX_DELAY);
-    if (!items.empty()) {
-      stockData = items;
-      stockLastUpdateTime = stamp();
+    // A failed symbol keeps its previous quote, marked as old. Only this task
+    // writes stockData, so it can be read without the mutex.
+    bool anyFetched = false;
+    for (StockItem &item : items) {
+      if (item.isValid) {
+        anyFetched = true;
+        continue;
+      }
+      for (const StockItem &old : stockData)
+        if (old.isValid && old.symbol == item.symbol) {
+          item = old;
+          item.isStale = true;
+          break;
+        }
     }
+
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    if (anyFetched || !stockData.empty())
+      stockData = items;
+    if (anyFetched)
+      stockLastUpdateTime = stamp();
     stockDataUpdated = true; // Also on failure, to refresh the status
     xSemaphoreGive(dataMutex);
 
@@ -377,19 +416,22 @@ void DataManager::networkTask(void *parameter) {
       Serial.println("NETWORK: back online, refreshing stale data");
     }
 
-    if (ESP.getFreeHeap() < 65000) {
-      Serial.printf("NETWORK: low heap %d, delaying updates\n",
+    // Low memory only holds back the requests in step 2
+    bool lowHeap = ESP.getFreeHeap() < 65000;
+    static uint32_t lastLowHeapLog = 0;
+    if (lowHeap && (lastLowHeapLog == 0 || now - lastLowHeapLog > 5000)) {
+      lastLowHeapLog = now;
+      Serial.printf("NETWORK: low heap %u, delaying updates\n",
                     ESP.getFreeHeap());
-      vTaskDelay(pdMS_TO_TICKS(250));
-      continue;
     }
 
-    // 1. UI switches. Cached data is published right away (no network
-    //    needed), so a switch is never lost to the rate limiter.
+    // 1. UI switches. The UI already shows the cached data; decide here
+    //    whether it needs a refresh. Clear the flag before reading the index:
+    //    the UI sets them the other way round, so no switch is missed.
+    bool cityChanged = GuiController::consumeCityChanged();
     int targetCity = GuiController::getCityIndex();
-    if (GuiController::consumeCityChanged() && targetCity >= 0 &&
+    if (cityChanged && targetCity >= 0 &&
         targetCity < (int)cityCaches.size()) {
-      publishCity(targetCity);
       const CityWeatherCache &c = cityCaches[targetCity];
       if (!c.hasData || now - c.lastUpdate > WEATHER_SWITCH_STALE_MS)
         priorityCity = targetCity;
@@ -402,10 +444,10 @@ void DataManager::networkTask(void *parameter) {
     if (manualStockTrigger.exchange(false))
       stocksForced = true;
 
+    bool stopChanged = GuiController::consumeBusStationChanged();
     int targetBus = GuiController::getBusIndex();
     bool busValid = targetBus >= 0 && targetBus < (int)busCaches.size();
-    if (GuiController::consumeBusStationChanged() && busValid) {
-      publishBus(targetBus);
+    if (stopChanged && busValid) {
       const BusStopCache &b = busCaches[targetBus];
       if (!b.hasData || now - b.lastUpdate > BUS_REFRESH_MS)
         priorityBus = targetBus;
@@ -419,7 +461,7 @@ void DataManager::networkTask(void *parameter) {
     }
 
     // 2. At most one network request per MIN_REQUEST_GAP_MS.
-    if (online &&
+    if (online && !lowHeap &&
         (!requestedOnce || now - lastRequestMs >= MIN_REQUEST_GAP_MS)) {
       bool requested = true;
       int idx;

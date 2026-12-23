@@ -16,6 +16,7 @@ String NetworkManager::busStop = "2156";
 String NetworkManager::appId = "";
 String NetworkManager::appKey = "";
 String NetworkManager::timezone = "CET-1CEST,M3.5.0,M10.5.0/3";
+String NetworkManager::timezoneName = "";
 bool NetworkManager::nightMode = false;
 int NetworkManager::nightStart = 22;
 int NetworkManager::nightEnd = 7;
@@ -210,7 +211,7 @@ static const struct {
   const char *val;
 } TIMEZONES[] = {
     // Africa
-    {"Africa/Cairo (EET)", "EET-2EEST,M4.5.3/0,M10.5.4/24"},
+    {"Africa/Cairo (EET)", "EET-2EEST,M4.5.5/0,M10.5.4/24"},
     {"Africa/Johannesburg (SAST)", "SAST-2"},
     {"Africa/Lagos (WAT)", "WAT-1"},
     // Americas
@@ -225,7 +226,7 @@ static const struct {
     {"America/Phoenix (MST)", "MST7"},
     {"America/Sao_Paulo (BRT)", "BRT3"},
     {"America/Toronto (EST)", "EST5EDT,M3.2.0,M11.1.0"},
-    {"America/Vancouver (PST)", "PST8PDT,M3.2.0,M11.1.0"},
+    {"America/Vancouver (PT)", "MST7"}, // UTC-7 all year since 2026
     // Asia
     {"Asia/Bangkok (ICT)", "ICT-7"},
     {"Asia/Dubai (GST)", "GST-4"},
@@ -262,6 +263,34 @@ static const struct {
     // UTC
     {"UTC", "GMT0"},
 };
+
+// The part of a TIMEZONES name before the abbreviation: "Europe/Madrid"
+static String zoneId(const char *name) {
+  const char *space = strchr(name, ' ');
+  String id = name;
+  return space ? id.substring(0, space - name) : id;
+}
+
+// POSIX rule for a zone id, or nullptr if it isn't in the list
+static const char *zoneRule(const String &id) {
+  for (const auto &tz : TIMEZONES)
+    if (zoneId(tz.name) == id)
+      return tz.val;
+  return nullptr;
+}
+
+// Older firmware saved only the rule, which several cities can share. Pick a
+// city for it; the home zone wins where it matches.
+static String zoneForRule(const String &rule) {
+  if (rule == zoneRule("Europe/Madrid"))
+    return "Europe/Madrid";
+  if (rule == "EET-2EEST,M4.5.3/0,M10.5.4/24") // Earlier, wrong Cairo rule
+    return "Africa/Cairo";
+  for (const auto &tz : TIMEZONES)
+    if (rule == tz.val)
+      return zoneId(tz.name);
+  return "";
+}
 
 // Sends the page in ~1KB chunks instead of building it as one big String
 // on the network task's heap.
@@ -359,17 +388,18 @@ void NetworkManager::handleRoot() {
   page.add("<label for=\"timezone\">Time zone</label>"
            "<select id=\"timezone\" name=\"timezone\">");
   for (const auto &tz : TIMEZONES) {
+    String id = zoneId(tz.name);
     page.add("<option value=\"");
-    page.add(tz.val);
-    page.add(timezone == tz.val ? "\" selected>" : "\">");
+    page.add(id);
+    page.add(timezoneName == id ? "\" selected>" : "\">");
     page.add(tz.name);
     page.add("</option>");
   }
   page.add("</select><label for=\"ledBrightness\">Status LED</label>"
            "<select id=\"ledBrightness\" name=\"ledBrightness\">");
-  static const char *ledValues[] = {"low", "medium", "high"};
-  static const char *ledNames[] = {"Low", "Medium", "High"};
-  for (int i = 0; i < 3; i++) {
+  static const char *ledValues[] = {"off", "low", "medium", "high"};
+  static const char *ledNames[] = {"Off", "Low", "Medium", "High"};
+  for (int i = 0; i < 4; i++) {
     page.add("<option value=\"");
     page.add(ledValues[i]);
     page.add(ledBrightness == ledValues[i] ? "\" selected>" : "\">");
@@ -385,7 +415,8 @@ void NetworkManager::handleRoot() {
   page.add("<label class=\"check\"><input type=\"checkbox\" "
            "name=\"nightMode\"");
   page.add(nightMode ? " checked" : "");
-  page.add(">Turn the screen off at night</label><div class=\"row\"><div>");
+  page.add(">Turn the screen and LED off at night</label>"
+           "<div class=\"row\"><div>");
   input("From (hour)", "nightStart", String(nightStart), "number",
         "min=\"0\" max=\"23\" inputmode=\"numeric\"");
   page.add("</div><div>");
@@ -463,8 +494,10 @@ void NetworkManager::handleSave() {
       webPassword = server.arg("webPassword");
 
     // New Params
-    if (server.arg("timezone").length() > 0)
-      timezone = server.arg("timezone");
+    if (const char *rule = zoneRule(server.arg("timezone"))) {
+      timezoneName = server.arg("timezone");
+      timezone = rule;
+    }
     nightMode = server.hasArg("nightMode"); // Checkbox present = true
     nightStart = constrain(server.arg("nightStart").toInt(), 0, 23);
     nightEnd = constrain(server.arg("nightEnd").toInt(), 0, 23);
@@ -478,6 +511,7 @@ void NetworkManager::handleSave() {
     prefs.putString("webPassword", webPassword);
 
     prefs.putString("timezone", timezone);
+    prefs.putString("tzName", timezoneName);
     prefs.putBool("nightMode", nightMode);
     prefs.putInt("nightStart", nightStart);
     prefs.putInt("nightEnd", nightEnd);
@@ -489,7 +523,7 @@ void NetworkManager::handleSave() {
 
     // LED
     String led = server.arg("ledBrightness");
-    if (led == "low" || led == "medium" || led == "high")
+    if (led == "off" || led == "low" || led == "medium" || led == "high")
       ledBrightness = led;
     prefs.putString("ledBrightness", ledBrightness);
 
@@ -528,8 +562,7 @@ void NetworkManager::setStatusCallback(void (*cb)(const char *msg)) {
   statusCallback = cb;
 }
 
-void NetworkManager::begin() {
-  Serial.println("NETWORK: Begin...");
+void NetworkManager::loadSettings() {
   prefs.begin("weather_cfg", false);
   city = prefs.getString("city", "Barcelona");
   busStop = prefs.getString("busStop", "2156");
@@ -538,6 +571,12 @@ void NetworkManager::begin() {
 
   // Load Improvements
   timezone = prefs.getString("timezone", "CET-1CEST,M3.5.0,M10.5.0/3");
+  timezoneName = prefs.getString("tzName", "");
+  if (timezoneName.isEmpty())
+    timezoneName = zoneForRule(timezone);
+  // By name, so a corrected rule in new firmware takes effect
+  if (const char *rule = zoneRule(timezoneName))
+    timezone = rule;
   nightMode = prefs.getBool("nightMode", false);
   nightStart = prefs.getInt("nightStart", 22);
   nightEnd = prefs.getInt("nightEnd", 7);
@@ -550,7 +589,14 @@ void NetworkManager::begin() {
   // Custom Keys
   owmApiKey = prefs.getString("owmApiKey", "");
   webPassword = prefs.getString("webPassword", "");
+  prefs.end();
 
+  setenv("TZ", timezone.c_str(), 1);
+  tzset();
+}
+
+void NetworkManager::begin() {
+  Serial.println("NETWORK: Begin...");
   WiFiManager wm;
   wm.setSaveConfigCallback(saveConfigCallback);
   wm.setAPCallback(configModeCallback); // Show when in AP mode
@@ -606,6 +652,7 @@ void NetworkManager::begin() {
 
   if (shouldSaveConfig) {
     Serial.println("NETWORK: Saving New Config...");
+    prefs.begin("weather_cfg", false);
     city = custom_city.getValue();
     busStop = custom_busStop.getValue();
     appId = custom_appId.getValue();
@@ -625,8 +672,8 @@ void NetworkManager::begin() {
       prefs.putString("webPassword", webPassword);
     }
     // Other settings live in the web UI (http://weatherclock.local)
+    prefs.end();
   }
-  prefs.end();
 
   // Start Web Server
   server.on("/", handleRoot);

@@ -1,7 +1,6 @@
 #include "WeatherService.h"
 #include "NetUtils.h"
 #include <WiFiClientSecure.h>
-#include <esp_task_wdt.h>
 #include <time.h>
 
 // Map an OWM icon id ("01d", "10n", ...) to the closest WMO weather code.
@@ -99,6 +98,19 @@ static void toCityLocal(time_t utc, long offsetSec, struct tm &out) {
   gmtime_r(&t, &out);
 }
 
+// Days OWM covers completely: 24h in 3-hour slots
+static const uint8_t FULL_DAY_SLOTS = 8;
+
+// OWM's 40 slots usually end partway through the last day, so its high (and
+// often its low) is wrong. If Open-Meteo couldn't complete it, leave it out.
+static void dropPartialLastDay(WeatherData &data) {
+  int last = 6;
+  while (last > 0 && data.daily[last].date.isEmpty())
+    last--;
+  if (last > 0 && data.daily[last].slots < FULL_DAY_SLOTS)
+    data.daily[last] = DailyForecast();
+}
+
 // Opens an HTTPS GET; returns true only on HTTP 200.
 // timeoutMs covers TCP connect and each read. With the 20s TLS cap a
 // request tops out around 2 x timeoutMs + 20s: < 45s even for the 12s OWM
@@ -106,9 +118,9 @@ static void toCityLocal(time_t utc, long offsetSec, struct tm &out) {
 // responses arrive slowly.
 static bool httpsGet(HTTPClient &http, WiFiClientSecure &client,
                      const String &url, uint16_t timeoutMs) {
-  // A city refresh chains up to 5 requests; feed the network task's
-  // watchdog before each one (no-op for tasks that are not subscribed)
-  esp_task_wdt_reset();
+  // A city refresh chains up to 5 requests: before each one, feed the network
+  // task's watchdog and answer the settings page
+  NetUtils::betweenRequests();
   client.setInsecure();
   client.setHandshakeTimeout(20); // Seconds; default 120 exceeds the 60s watchdog
   if (!http.begin(client, url))
@@ -142,8 +154,10 @@ bool WeatherService::updateWeather(WeatherData &data, float lat, float lon,
 
   // OWM's free forecast lacks UV, gives "today" high/low only for the hours
   // left, and covers ~6 days. One small Open-Meteo request fills that in.
-  if (data.hourlyStepHours == 3) // OWM forecast was used
+  if (data.hourlyStepHours == 3) { // OWM forecast was used
     supplementOpenMeteoDaily(data, lat, lon);
+    dropPartialLastDay(data);
+  }
 
   if (hasKey) {
     // 2. Air quality (OWM only)
@@ -471,11 +485,32 @@ bool WeatherService::updateForecastOWM_5Day(WeatherData &data, float lat,
       char currentDay[11] = "";
       int middayDiff = 9999;
 
+      // daily[0] must be the city's today. Late in the evening the first slot
+      // is already tomorrow, so today gets an entry of its own: the first
+      // slot's values for now, completed by the Open-Meteo supplement.
+      char today[11] = "";
+      if (clockIsSet()) {
+        struct tm nowLocal;
+        toCityLocal(time(nullptr), tzOffset, nowLocal);
+        strftime(today, sizeof(today), "%Y-%m-%d", &nowLocal);
+
+        if (strncmp(data.hourly[0].time.c_str(), today, 10) > 0) {
+          dayIndex = 0;
+          strcpy(currentDay, today);
+          DailyForecast &d = data.daily[0];
+          d.date = today;
+          d.minTemp = d.maxTemp = data.currentTemp;
+          d.weatherCode = data.currentWeatherCode;
+        }
+      }
+
       for (JsonObject item : list) {
         struct tm local;
         toCityLocal(item["dt"].as<long>(), tzOffset, local);
         char dayStr[11];
         strftime(dayStr, sizeof(dayStr), "%Y-%m-%d", &local);
+        if (strcmp(dayStr, today) < 0)
+          continue; // A slot from yesterday, just after midnight
 
         if (strcmp(dayStr, currentDay) != 0) {
           if (dayIndex + 1 >= 7)
@@ -491,6 +526,7 @@ bool WeatherService::updateForecastOWM_5Day(WeatherData &data, float lat,
         }
 
         DailyForecast &d = data.daily[dayIndex];
+        d.slots++;
         float t = item["main"]["temp"];
         if (t < d.minTemp)
           d.minTemp = t;
@@ -586,24 +622,36 @@ void WeatherService::supplementOpenMeteoDaily(WeatherData &data, float lat,
         float maxT = daily["temperature_2m_max"][j] | NAN;
         float minT = daily["temperature_2m_min"][j] | NAN;
 
-        if (date == data.daily[0].date) {
-          // Today: full-day high/low instead of only the hours left
-          if (!isnan(maxT) && !isnan(minT)) {
-            data.daily[0].maxTemp = maxT;
-            data.daily[0].minTemp = minT;
-          }
+        if (date == data.daily[0].date)
           data.uvIndex = daily["uv_index_max"][j] | -1.0f;
-        } else if (filled < 7 && date > lastDate && !isnan(maxT) &&
-                   !isnan(minT)) {
-          // A day beyond OWM's range: append it
-          DailyForecast &d = data.daily[filled++];
-          d.date = date;
-          d.maxTemp = maxT;
-          d.minTemp = minT;
+        if (isnan(maxT) || isnan(minT))
+          continue;
+
+        int idx = -1;
+        for (int i = 0; i < filled; i++)
+          if (data.daily[i].date == date)
+            idx = i;
+
+        if (idx < 0) {
+          if (filled >= 7 || date <= lastDate)
+            continue;
+          idx = filled++; // A day beyond OWM's range: append it
+          data.daily[idx].date = date;
+          lastDate = date;
+        } else if (idx > 0 && data.daily[idx].slots >= FULL_DAY_SLOTS) {
+          continue; // OWM covers the whole day
+        }
+
+        // Full-day high/low instead of only the hours OWM covers
+        DailyForecast &d = data.daily[idx];
+        d.maxTemp = maxT;
+        d.minTemp = minT;
+        // Today keeps OWM's icon and rain chance for the hours left, if any
+        if (idx > 0 || d.slots == 0) {
           d.weatherCode = daily["weather_code"][j] | -1;
           d.pop = (daily["precipitation_probability_max"][j] | 0) / 100.0f;
-          lastDate = date;
         }
+        d.slots = FULL_DAY_SLOTS;
       }
       Serial.printf("Supplement: UV=%.1f today H=%.1f L=%.1f, %d days\n",
                     data.uvIndex, data.daily[0].maxTemp, data.daily[0].minTemp,

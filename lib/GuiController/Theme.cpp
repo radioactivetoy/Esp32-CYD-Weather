@@ -57,6 +57,7 @@ lv_obj_t *list(lv_obj_t *parent, lv_coord_t y) {
   lv_obj_set_pos(l, SIDE, y);
   lv_obj_set_size(l, 240 - 2 * SIDE, 320 - y);
   lv_obj_set_flex_flow(l, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_scroll_dir(l, LV_DIR_VER); // Left/right swipes are gestures
   lv_obj_set_scrollbar_mode(l, LV_SCROLLBAR_MODE_OFF);
   lv_obj_add_flag(l, LV_OBJ_FLAG_EVENT_BUBBLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
   return l;

@@ -96,8 +96,12 @@ void StockView::show(const std::vector<StockItem> &data, int anim) {
       lv_obj_set_flex_grow(left, 1);
       lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
       Theme::label(left, item.symbol.c_str(), &Theme::body, Theme::TEXT);
-      if (item.currency.length() > 0)
+      if (item.isStale) { // Last fetch failed: these are the previous figures
+        snprintf(buf, sizeof(buf), "%s \xC2\xB7 old", item.currency.c_str());
+        Theme::label(left, buf, &Fonts::text14, Theme::WARN);
+      } else if (item.currency.length() > 0) {
         Theme::label(left, item.currency.c_str(), &Theme::small, Theme::TEXT);
+      }
 
       // Right: price over the day's change (the only coloured value)
       lv_obj_t *right = Theme::plainBox(row);
@@ -105,6 +109,11 @@ void StockView::show(const std::vector<StockItem> &data, int anim) {
       lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
       lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END,
                             LV_FLEX_ALIGN_END);
+
+      if (!item.isValid) { // No quote yet, e.g. a mistyped symbol
+        Theme::label(right, "--", &Theme::body, Theme::TEXT_DIM);
+        continue;
+      }
 
       formatPrice(buf, sizeof(buf), item.price, item.currency);
       Theme::label(right, buf, &Fonts::text16, Theme::TEXT); // Has € £ ¥

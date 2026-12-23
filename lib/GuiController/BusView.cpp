@@ -19,19 +19,51 @@ static int liveSeconds[MAX_ROWS];
 static int liveCount = 0;
 static lv_obj_t *liveScreen = nullptr;
 static uint32_t liveFetchedAt = 0;
+static lv_obj_t *liveMessage = nullptr; // Shown while no row is visible
+
+// Without new data a bus leaves the list this long after its arrival time,
+// and the message says so once the data is this old (normal refresh: 60 s).
+static const int EXPIRE_S = 60;
+static const uint32_t NO_LIVE_DATA_MS = 90000;
 
 static void onBusScreenDeleted(lv_event_t *e) {
   if (lv_event_get_target(e) == liveScreen) {
-    liveScreen = nullptr;
-    liveCount = 0;
+    BusView::forgetLiveLabels();
   }
 }
 
-// Seconds left for an arrival, accounting for time since the fetch
+// Seconds left for an arrival, accounting for time since the fetch; negative
+// once the arrival time has passed
 static int remainingSeconds(int secondsAtFetch) {
   int elapsed = liveFetchedAt ? (int)((millis() - liveFetchedAt) / 1000) : 0;
-  int s = secondsAtFetch - elapsed;
-  return s < 0 ? 0 : s;
+  return secondsAtFetch - elapsed;
+}
+
+static void setHidden(lv_obj_t *obj, bool hidden) {
+  if (hidden)
+    lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+  else
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+// "No buses right now." or, when the data is old, since when there is none
+static void setNoRowsText(lv_obj_t *label) {
+  uint32_t ageMs = millis() - liveFetchedAt;
+  if (ageMs <= NO_LIVE_DATA_MS) {
+    lv_label_set_text(label, "No buses right now.");
+    return;
+  }
+  time_t now = time(nullptr);
+  if (now < 1700000000) { // Clock not set
+    lv_label_set_text(label, "No live data.\nRetrying soon.");
+    return;
+  }
+  time_t at = now - (time_t)(ageMs / 1000);
+  struct tm tmAt;
+  localtime_r(&at, &tmAt);
+  char buf[48];
+  strftime(buf, sizeof(buf), "No live data since %H:%M.\nRetrying soon.", &tmAt);
+  lv_label_set_text(label, buf);
 }
 
 static void setEtaLabel(lv_obj_t *label, int seconds) {
@@ -68,13 +100,27 @@ void BusView::updateEtas(const BusData &data) {
 void BusView::forgetLiveLabels() {
   liveScreen = nullptr;
   liveCount = 0;
+  liveMessage = nullptr;
 }
 
 void BusView::tick() {
   if (!liveScreen)
     return;
-  for (int i = 0; i < liveCount; i++)
-    setEtaLabel(liveLabels[i], remainingSeconds(liveSeconds[i]));
+  int visible = 0;
+  for (int i = 0; i < liveCount; i++) {
+    int seconds = remainingSeconds(liveSeconds[i]);
+    bool gone = seconds < -EXPIRE_S;
+    setHidden(lv_obj_get_parent(liveLabels[i]), gone); // The whole row
+    if (gone)
+      continue;
+    visible++;
+    setEtaLabel(liveLabels[i], seconds);
+  }
+  if (liveMessage) {
+    setHidden(liveMessage, visible > 0);
+    if (visible == 0)
+      setNoRowsText(liveMessage);
+  }
 }
 
 lv_color_t BusView::getBusLineColor(const String &line, lv_color_t &textColor) {
@@ -111,6 +157,7 @@ void BusView::show(const BusData &data, int anim) {
   // Take over the live countdown; the previous screen's labels are dropped
   liveScreen = new_scr;
   liveCount = 0;
+  liveMessage = nullptr;
   liveFetchedAt = data.lastUpdate;
   lv_obj_add_event_cb(new_scr, onBusScreenDeleted, LV_EVENT_DELETE, NULL);
 
@@ -143,23 +190,25 @@ void BusView::show(const BusData &data, int anim) {
 
   lv_obj_t *list = Theme::list(new_scr, Theme::CONTENT_Y);
 
-  if (data.arrivals.empty()) {
+  auto addMessage = [list](const char *msg) {
+    lv_obj_t *lbl = Theme::label(list, msg, &Theme::body, Theme::TEXT_DIM);
+    lv_obj_set_width(lbl, LV_PCT(100));
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_top(lbl, 70, 0);
+    return lbl;
+  };
+
+  if (data.lastUpdate == 0) {
     const char *msg;
-    if (data.lastUpdate != 0)
-      msg = "No buses right now.";
-    else if (DataManager::isBusUpdating(GuiController::getBusIndex()))
+    if (DataManager::isBusUpdating(GuiController::getBusIndex()))
       msg = "Fetching arrivals...";
     else if (NetworkManager::getAppId().isEmpty() ||
              NetworkManager::getAppKey().isEmpty())
       msg = "TMB App ID / Key not set.\nAdd them in the web settings.";
     else
       msg = "Can't reach TMB.\nCheck the App ID / Key.\nRetrying soon.";
-
-    lv_obj_t *lbl = Theme::label(list, msg, &Theme::body, Theme::TEXT_DIM);
-    lv_obj_set_width(lbl, LV_PCT(100));
-    lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_pad_top(lbl, 70, 0);
+    addMessage(msg);
   } else {
     int idx = 0;
     for (const auto &arr : data.arrivals) {
@@ -194,17 +243,20 @@ void BusView::show(const BusData &data, int anim) {
       lv_obj_set_style_text_font(timeLbl, &Theme::body, 0);
       // No opacity pulse here: an LV_ANIM_REPEAT_INFINITE anim on a child
       // can fire after auto_del frees the old screen.
-      setEtaLabel(timeLbl, remainingSeconds(arr.seconds));
       liveLabels[liveCount] = timeLbl;
       liveSeconds[liveCount] = arr.seconds;
       liveCount++;
 
       idx++;
     }
+    liveMessage = addMessage("");
+    tick(); // Fills in the ETAs; the message shows only when no row does
   }
 
   lv_scr_load_anim_t anim_type = LV_SCR_LOAD_ANIM_NONE;
-  if (anim == 2)
+  if (anim == 1)
+    anim_type = LV_SCR_LOAD_ANIM_MOVE_LEFT;
+  else if (anim == 2)
     anim_type = LV_SCR_LOAD_ANIM_MOVE_BOTTOM;
   else if (anim == -2)
     anim_type = LV_SCR_LOAD_ANIM_MOVE_TOP;

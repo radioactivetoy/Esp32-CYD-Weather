@@ -17,7 +17,8 @@
 static const uint32_t WAKE_MS = 30000;
 static bool screenOn = true; // tft.begin() switches the backlight on
 static bool nightNow = false;
-static uint32_t wakeUntil = 0;
+static bool woken = false; // Tapped awake at night, until wokenAt + WAKE_MS
+static uint32_t wokenAt = 0;
 
 static void setScreen(bool on) {
   if (on == screenOn)
@@ -48,8 +49,10 @@ static void updateBacklight() {
     lastCheck = now ? now : 1;
     nightNow = isNightTime();
   }
-  bool awake = (int32_t)(wakeUntil - now) > 0;
-  setScreen(!nightNow || awake);
+  if (woken && now - wokenAt >= WAKE_MS)
+    woken = false;
+  setScreen(!nightNow || woken);
+  LedController::apply(screenOn); // The LED goes dark with the screen
 }
 
 // --- TOUCH DRIVER (CST816S) ---
@@ -63,11 +66,13 @@ void my_touch_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
   if (pressed) {
     if (!screenOn) {
       // Screen off at night: this touch only wakes it
-      wakeUntil = millis() + WAKE_MS;
+      woken = true;
+      wokenAt = millis();
       setScreen(true);
       swallowing = true;
     } else if (nightNow) {
-      wakeUntil = millis() + WAKE_MS; // Stay on while being used
+      woken = true;
+      wokenAt = millis(); // Stay on while being used
     }
   }
 
@@ -90,13 +95,18 @@ void setup() {
   Serial.begin(115200);
   Serial.printf("BOOT: last reset: %s\n", SystemMonitor::resetReason());
 
+  // Settings and time zone first: the clock survives a software restart, so
+  // night mode already works if WiFi trouble restarts the device at night
+  NetworkManager::loadSettings();
+
   // --- HARDWARE INIT ---
   touch.begin();
 
   // The backlight (TFT_BL) is switched on by tft.begin() inside init() and
   // then only ever fully on or off (see updateBacklight)
   GuiController::init();
-  LedController::begin();
+  updateBacklight(); // Straight off again if it is night
+  LedController::begin(screenOn && NetworkManager::getLedBrightness() != "off");
 
   static lv_indev_drv_t indev_drv;
   lv_indev_drv_init(&indev_drv);

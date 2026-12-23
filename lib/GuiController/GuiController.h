@@ -105,7 +105,8 @@ private:
   enum PendingScreen { SCREEN_NONE, SCREEN_WEATHER, SCREEN_BUS, SCREEN_STOCK };
   static PendingScreen pendingScreenChange;
   static int pendingScreenAnim;
-  static uint32_t screenAnimUntil; // millis() deadline: ongoing anim must finish first
+  static bool screenAnimRunning; // A transition must finish before the next one
+  static uint32_t screenAnimStart;
   static int pendingCitySwipeAnim; // -1/1 captured on swipe, consumed by requestRefresh
   static void applyPendingScreenChange();
 

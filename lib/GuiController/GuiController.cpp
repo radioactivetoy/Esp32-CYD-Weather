@@ -60,7 +60,8 @@ String GuiController::pendingMsg = "";
 volatile bool GuiController::needsUpdate = false;
 GuiController::PendingScreen GuiController::pendingScreenChange = GuiController::SCREEN_NONE;
 int GuiController::pendingScreenAnim = 0;
-uint32_t GuiController::screenAnimUntil = 0;
+bool GuiController::screenAnimRunning = false;
+uint32_t GuiController::screenAnimStart = 0;
 int GuiController::pendingCitySwipeAnim = 0;
 SemaphoreHandle_t GuiController::guiMutex = NULL;
 WeatherData GuiController::cachedWeather;
@@ -82,6 +83,7 @@ static int scrollKey = -1;
 
 static bool touchDown = false;
 static uint32_t touchReleasedAt = 0;
+static const uint32_t SCREEN_ANIM_MS = 350; // 300ms anim + 50ms buffer
 static const uint32_t TOUCH_SETTLE_MS = 250; // After release, before rebuild
 
 // A data source counts as stale (red dot) once it is this much older than
@@ -169,6 +171,7 @@ static bool sameStocks(const std::vector<StockItem> &a,
   for (size_t i = 0; i < a.size(); i++)
     if (a[i].symbol != b[i].symbol || a[i].price != b[i].price ||
         a[i].changePercent != b[i].changePercent ||
+        a[i].isValid != b[i].isValid || a[i].isStale != b[i].isStale ||
         a[i].currency != b[i].currency)
       return false;
   return true;
@@ -230,8 +233,9 @@ void GuiController::applyPendingScreenChange() {
   // Wait for any ongoing screen transition animation to finish before
   // starting another. Calling lv_scr_load_anim while an anim is active
   // corrupts LVGL's internal screen/event state and causes LoadProhibited.
-  if ((int32_t)(millis() - screenAnimUntil) < 0) // wrap-safe
+  if (screenAnimRunning && millis() - screenAnimStart < SCREEN_ANIM_MS)
     return;
+  screenAnimRunning = false;
   // Data refreshes (anim 0) wait until the finger is off the screen, so a
   // rebuild never deletes the object being pressed. User navigation (swipe,
   // tap with an animation) applies immediately.
@@ -241,8 +245,10 @@ void GuiController::applyPendingScreenChange() {
   PendingScreen toShow = pendingScreenChange;
   int anim = pendingScreenAnim;
   pendingScreenChange = SCREEN_NONE;
-  if (anim != 0)
-    screenAnimUntil = millis() + 350; // 300ms anim + 50ms buffer
+  if (anim != 0) {
+    screenAnimRunning = true;
+    screenAnimStart = millis();
+  }
   switch (toShow) {
   case SCREEN_WEATHER:
     showWeatherScreen(cachedWeather, anim);
@@ -646,18 +652,25 @@ void GuiController::updateTime() {
 void GuiController::handleSwipe(int16_t dx, int16_t dy) {
   if (abs(dx) > abs(dy) && abs(dx) > 40) {
     if (dx > 0) {
-      // right swipe → previous city
+      // right swipe → previous city (or app)
       if (currentApp == APP_WEATHER && cityCount > 1) {
         currentCityIndex = (currentCityIndex - 1 + cityCount) % cityCount;
         cityChanged = true;
         pendingCitySwipeAnim = -1; // new screen slides in from left
+        DataManager::publishVisibleCity();
+      } else if (currentApp == APP_STOCK) {
+        // A long list keeps up/down for scrolling: left/right change app
+        pendingScreenChange = SCREEN_WEATHER; pendingScreenAnim = -1;
       }
     } else {
-      // left swipe → next city
+      // left swipe → next city (or app)
       if (currentApp == APP_WEATHER && cityCount > 1) {
         currentCityIndex = (currentCityIndex + 1) % cityCount;
         cityChanged = true;
         pendingCitySwipeAnim = 1; // new screen slides in from right
+        DataManager::publishVisibleCity();
+      } else if (currentApp == APP_STOCK) {
+        pendingScreenChange = SCREEN_BUS; pendingScreenAnim = 1;
       }
     }
     return;
@@ -751,6 +764,7 @@ void GuiController::handleScreenClick(lv_event_t *e) {
     if (busStopCount > 1) {
       currentBusIndex = (currentBusIndex + 1) % busStopCount;
       busStationChanged = true;
+      DataManager::publishVisibleBus();
     }
   }
 }
