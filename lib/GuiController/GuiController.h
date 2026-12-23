@@ -33,8 +33,8 @@ public:
   static String sanitize(const String &text); // Fit text to the UI fonts
   // "● ○ ○" page indicator aligned to the parent's bottom-left (count > 1)
   static void createPageDots(lv_obj_t *parent, int count, int active);
-  // Shared 40px header: title (accents OK), page dots, status dot and the
-  // live clock. Registers the clock and dot for in-place updates.
+  // Shared 40px header: title (accents OK), page dots, status dot (or
+  // "No WiFi") and the live clock. Registers the clock and dot for in-place updates.
   static lv_obj_t *createHeader(lv_obj_t *parent, const char *title,
                                 int pageCount, int activePage);
 
@@ -99,6 +99,8 @@ private:
   static String pendingMsg;
   static volatile bool needsUpdate;
   static void drawLoadingScreen(const char *msg);
+  // Shows "No WiFi" in the header while the connection is down
+  static void updateWifiState();
 
   // Deferred screen transitions — set inside LVGL event callbacks,
   // applied after lv_timer_handler() returns to avoid re-entrancy crashes.

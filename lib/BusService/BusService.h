@@ -16,6 +16,7 @@ struct BusData {
   String stopCode;
   std::vector<BusArrival> arrivals;
   uint32_t lastUpdate = 0;
+  int walkMinutes = 0; // Walk to the stop, from the settings; 0: not set
 };
 
 class BusService {

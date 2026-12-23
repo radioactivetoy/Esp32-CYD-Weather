@@ -16,6 +16,8 @@ LV_FONT_DECLARE(lv_font_montserrat_20);
 static const int MAX_ROWS = BusView::MAX_ROWS;
 static lv_obj_t *liveLabels[MAX_ROWS];
 static int liveSeconds[MAX_ROWS];
+static lv_obj_t *liveHints[MAX_ROWS]; // "Leave now"; only with a walking time
+static int liveWalkSeconds = 0;       // Walk to the stop; 0: not set
 static int liveCount = 0;
 static lv_obj_t *liveScreen = nullptr;
 static uint32_t liveFetchedAt = 0;
@@ -66,6 +68,22 @@ static void setNoRowsText(lv_obj_t *label) {
   lv_label_set_text(label, buf);
 }
 
+// Colour only when it matters: now / within 2 / within 5 minutes
+static uint32_t urgencyColor(int seconds, uint32_t normal) {
+  int mins = seconds / 60;
+  if (seconds < 60)
+    return Theme::ALERT;
+  if (mins <= 2)
+    return 0xFF9900;
+  if (mins <= 5)
+    return Theme::WARN;
+  return normal;
+}
+
+static void setTextColor(lv_obj_t *label, uint32_t color) {
+  lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+}
+
 static void setEtaLabel(lv_obj_t *label, int seconds) {
   char buf[16];
   if (seconds < 60)
@@ -73,17 +91,24 @@ static void setEtaLabel(lv_obj_t *label, int seconds) {
   else
     snprintf(buf, sizeof(buf), "%d min", seconds / 60);
   lv_label_set_text(label, buf);
+  setTextColor(label, urgencyColor(seconds, Theme::TEXT));
+}
 
-  int mins = seconds / 60;
-  // Colour only when it matters: due now / within 2 / within 5 minutes
-  uint32_t col = Theme::TEXT;
-  if (seconds < 60)
-    col = Theme::ALERT;
-  else if (mins <= 2)
-    col = 0xFF9900;
-  else if (mins <= 5)
-    col = Theme::WARN;
-  lv_obj_set_style_text_color(label, lv_color_hex(col), 0);
+// When to set off for the bus in this row, coloured like the arrival times
+static void setLeaveHint(int row, int seconds) {
+  int spare = seconds - liveWalkSeconds;
+  bool missed = spare < 0;
+  char buf[24];
+  if (missed)
+    snprintf(buf, sizeof(buf), "Too late");
+  else if (spare < 60)
+    snprintf(buf, sizeof(buf), "Leave now");
+  else
+    snprintf(buf, sizeof(buf), "Leave in %d min", spare / 60);
+  lv_label_set_text(liveHints[row], buf);
+
+  setTextColor(liveHints[row], missed ? Theme::TEXT_DIM
+                                      : urgencyColor(spare, Theme::TEXT_DIM));
 }
 
 void BusView::updateEtas(const BusData &data) {
@@ -115,6 +140,8 @@ void BusView::tick() {
       continue;
     visible++;
     setEtaLabel(liveLabels[i], seconds);
+    if (liveWalkSeconds > 0)
+      setLeaveHint(i, seconds);
   }
   if (liveMessage) {
     setHidden(liveMessage, visible > 0);
@@ -160,6 +187,7 @@ void BusView::show(const BusData &data, int anim) {
   liveCount = 0;
   liveMessage = nullptr;
   liveFetchedAt = data.lastUpdate;
+  liveWalkSeconds = data.walkMinutes * 60;
   lv_obj_add_event_cb(new_scr, onBusScreenDeleted, LV_EVENT_DELETE, NULL);
 
   lv_obj_add_event_cb(new_scr, GuiController::handleGesture, LV_EVENT_GESTURE,
@@ -181,7 +209,10 @@ void BusView::show(const BusData &data, int anim) {
   GuiController::attachLongPress(new_scr, header);
 
   char buf[48];
-  if (GuiController::busStopCount > 1)
+  if (data.walkMinutes > 0) // No room for the tap hint too; the dots remain
+    snprintf(buf, sizeof(buf), "Stop %s \xC2\xB7 %d min walk",
+             data.stopCode.c_str(), data.walkMinutes);
+  else if (GuiController::busStopCount > 1)
     snprintf(buf, sizeof(buf), "Stop %s \xC2\xB7 tap for next stop",
              data.stopCode.c_str());
   else
@@ -232,10 +263,17 @@ void BusView::show(const BusData &data, int anim) {
       lv_obj_set_style_text_font(lineLbl, &lv_font_montserrat_14, 0);
       lv_obj_center(lineLbl);
 
+      // Destination, with the "leave now" line below it when there is one
+      lv_obj_t *texts = Theme::plainBox(row);
+      lv_obj_set_height(texts, LV_SIZE_CONTENT);
+      lv_obj_set_flex_grow(texts, 1);
+      lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
+      // "Leave in 17 min" is a few pixels too wide; let it use the row's gap
+      lv_obj_add_flag(texts, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
       lv_obj_t *dest = Theme::label(
-          row, GuiController::sanitize(arr.destination).c_str(),
+          texts, GuiController::sanitize(arr.destination).c_str(),
           &Fonts::text16, Theme::TEXT); // Accents: "Plaça"
-      lv_obj_set_flex_grow(dest, 1);
+      lv_obj_set_width(dest, LV_PCT(100));
       lv_label_set_long_mode(dest, LV_LABEL_LONG_SCROLL_CIRCULAR);
 
       lv_obj_t *timeLbl = lv_label_create(row);
@@ -244,6 +282,9 @@ void BusView::show(const BusData &data, int anim) {
       lv_obj_set_style_text_font(timeLbl, &Theme::body, 0);
       // No opacity pulse here: an LV_ANIM_REPEAT_INFINITE anim on a child
       // can fire after auto_del frees the old screen.
+      if (liveWalkSeconds > 0)
+        liveHints[liveCount] =
+            Theme::label(texts, "", &Theme::small, Theme::TEXT_DIM);
       liveLabels[liveCount] = timeLbl;
       liveSeconds[liveCount] = arr.seconds;
       liveCount++;

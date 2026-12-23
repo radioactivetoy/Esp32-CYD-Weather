@@ -43,6 +43,8 @@ public:
   static String getStockSymbols();
   static String getLedBrightness();
   static std::vector<String> getBusStops(); // Split "2156,1234"
+  // Walk to the stop at this position in getBusStops(); 0: not set
+  static int getWalkMinutes(size_t stopIndex);
   // Split "Barcelona,Madrid", or "Paris,FR;London,GB" when ';' is used
   static std::vector<String> getCities();
 
@@ -54,6 +56,7 @@ private:
   static WebServer server; // New: Web Server instance
   static String city;
   static String busStop;
+  static String walkTimes; // "5,,8": minutes per bus stop, in order
   static String appId;
   static String appKey;
   static String timezone;     // POSIX rule
