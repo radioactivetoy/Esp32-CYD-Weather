@@ -11,12 +11,13 @@
 static const uint32_t NET_WDT_TIMEOUT_S = 60;
 
 static const uint32_t MIN_REQUEST_GAP_MS = 1000;           // Global rate limit
-static const uint32_t WEATHER_REFRESH_MS = 15UL * 60000UL; // Background refresh
+// The selected city, and the first one (the LED follows it)
+static const uint32_t WEATHER_REFRESH_MS = 15UL * 60000UL;
+// Other cities: switching to one refetches it anyway once it is older than
+// WEATHER_SWITCH_STALE_MS, so this only keeps what shows meanwhile reasonable.
+static const uint32_t WEATHER_BACKGROUND_REFRESH_MS = 60UL * 60000UL;
 static const uint32_t WEATHER_SWITCH_STALE_MS = 10UL * 60000UL; // Refetch on switch
 static const uint32_t BUS_REFRESH_MS = 60000UL; // Stop shown on screen
-// Stops not on screen: entering the Bus app / switching stop fetches fresh
-// data anyway, so polling them every minute only costs TLS handshakes.
-static const uint32_t BUS_BACKGROUND_REFRESH_MS = 5UL * 60000UL;
 // A forced refresh is skipped for data younger than this
 static const uint32_t BUS_JUST_REFRESHED_MS = 15000UL;
 static const uint32_t STOCK_REFRESH_MS = 5UL * 60000UL;
@@ -374,9 +375,13 @@ void DataManager::networkTask(void *parameter) {
   // --- SCHEDULING ---
 
   auto dueCity = [](uint32_t now) -> int {
+    int selected = GuiController::getCityIndex();
     for (size_t i = 0; i < cityCaches.size(); i++) {
       const CityWeatherCache &c = cityCaches[i];
-      bool stale = !c.hasData || now - c.lastUpdate > WEATHER_REFRESH_MS;
+      uint32_t interval = (i == 0 || (int)i == selected)
+                              ? WEATHER_REFRESH_MS
+                              : WEATHER_BACKGROUND_REFRESH_MS;
+      bool stale = !c.hasData || now - c.lastUpdate > interval;
       if (stale && (c.failCount == 0 || timeReached(now, c.nextAttempt)))
         return i;
     }
@@ -384,15 +389,15 @@ void DataManager::networkTask(void *parameter) {
   };
 
   auto dueBus = [](uint32_t now) -> int {
-    // Only the stop on screen is kept minute-fresh
+    // Only the stop on screen is kept fresh. The others load once, for their
+    // name and a first list; entering the Bus app or switching stop fetches.
     bool busVisible = GuiController::isBusScreenActive();
     int visibleStop = GuiController::getBusIndex();
     for (size_t i = 0; i < busCaches.size(); i++) {
       const BusStopCache &b = busCaches[i];
-      uint32_t interval = (busVisible && (int)i == visibleStop)
-                              ? BUS_REFRESH_MS
-                              : BUS_BACKGROUND_REFRESH_MS;
-      bool stale = !b.hasData || now - b.lastUpdate > interval;
+      bool onScreen = busVisible && (int)i == visibleStop;
+      bool stale =
+          !b.hasData || (onScreen && now - b.lastUpdate > BUS_REFRESH_MS);
       if (stale && (b.failCount == 0 || timeReached(now, b.nextAttempt)))
         return i;
     }
