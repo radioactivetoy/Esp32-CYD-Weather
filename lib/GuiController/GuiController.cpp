@@ -78,6 +78,8 @@ static uint32_t lastGestureTime = 0; // Used to suppress tap after swipe
 // cleared by an LV_EVENT_DELETE callback when LVGL deletes it (screen
 // auto_del after a transition, or lv_obj_clean), so they never dangle.
 static lv_obj_t *statusDot = NULL;
+static lv_obj_t *headerTitle = NULL; // Set and cleared together with wifiLabel
+static lv_obj_t *wifiLabel = NULL;   // "No WiFi", in the dot's place
 static lv_obj_t *scrollList = NULL;
 static int scrollKey = -1;
 
@@ -96,6 +98,11 @@ static const uint32_t STOCK_STALE_MS = 7UL * 60000UL;    // Refresh: 5 min
 static void onStatusDotDeleted(lv_event_t *e) {
   if (lv_event_get_target(e) == statusDot)
     statusDot = NULL;
+}
+
+static void onWifiLabelDeleted(lv_event_t *e) {
+  if (lv_event_get_target(e) == wifiLabel)
+    wifiLabel = headerTitle = NULL; // Same header: they go together
 }
 
 static void onScrollListDeleted(lv_event_t *e) {
@@ -220,6 +227,7 @@ void GuiController::update() {
       xSemaphoreGive(guiMutex);
     }
   }
+  updateWifiState();
   lv_timer_handler();
   // Apply any screen transition requested from within event callbacks.
   // Must run AFTER lv_timer_handler() to avoid re-entrant lv_scr_load_anim calls
@@ -364,6 +372,43 @@ uint32_t GuiController::statusDotColor() {
 void GuiController::refreshStatusDot() {
   if (statusDot)
     lv_obj_set_style_bg_color(statusDot, lv_color_hex(statusDotColor()), 0);
+}
+
+// --- "NO WIFI" ---
+
+static bool wifiDown = false;
+// Short drops usually recover by themselves; don't flash the label for them
+static const uint32_t WIFI_DOWN_SHOW_MS = 10000;
+static const lv_coord_t TITLE_W = 158;
+static const lv_coord_t TITLE_W_NO_WIFI = 104; // "Barcelona" just fits
+
+// The label takes the status dot's place: without WiFi the dot only repeats it
+static void layoutWifiLabel() {
+  if (!wifiLabel || !statusDot)
+    return;
+  if (wifiDown) {
+    lv_obj_clear_flag(wifiLabel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(statusDot, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(wifiLabel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(statusDot, LV_OBJ_FLAG_HIDDEN);
+  }
+  lv_obj_set_width(headerTitle, wifiDown ? TITLE_W_NO_WIFI : TITLE_W);
+}
+
+void GuiController::updateWifiState() {
+  static uint32_t lastOnline = 0;
+  uint32_t now = millis();
+  bool down = false;
+  if (NetworkManager::isConnected())
+    lastOnline = now;
+  else
+    down = now - lastOnline >= WIFI_DOWN_SHOW_MS;
+
+  if (down == wifiDown)
+    return;
+  wifiDown = down;
+  layoutWifiLabel();
 }
 
 // --- TOUCH / SCROLL ---
@@ -518,7 +563,7 @@ lv_obj_t *GuiController::createHeader(lv_obj_t *parent, const char *title,
 
   lv_obj_t *titleLbl =
       Theme::label(header, sanitize(title).c_str(), &Fonts::text20, Theme::TEXT);
-  lv_obj_set_width(titleLbl, 158);
+  lv_obj_set_width(titleLbl, TITLE_W);
   lv_label_set_long_mode(titleLbl, LV_LABEL_LONG_SCROLL_CIRCULAR);
   lv_obj_align(titleLbl, LV_ALIGN_TOP_LEFT, 0, 0);
 
@@ -541,6 +586,12 @@ lv_obj_t *GuiController::createHeader(lv_obj_t *parent, const char *title,
   lv_obj_set_style_bg_color(dot, lv_color_hex(statusDotColor()), 0);
   lv_obj_align_to(dot, timeLbl, LV_ALIGN_OUT_LEFT_MID, -7, 0);
   setStatusDot(dot);
+
+  wifiLabel = Theme::label(header, "No WiFi", &Theme::small, Theme::ALERT);
+  lv_obj_align_to(wifiLabel, timeLbl, LV_ALIGN_OUT_LEFT_MID, -7, 0);
+  lv_obj_add_event_cb(wifiLabel, onWifiLabelDeleted, LV_EVENT_DELETE, NULL);
+  headerTitle = titleLbl;
+  layoutWifiLabel();
 
   return header;
 }

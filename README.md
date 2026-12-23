@@ -41,7 +41,7 @@ The interface relies on intuitive **Touch Gestures**:
     *   **Night mode** (optional): Screen and status LED off between set hours; tap to wake them for 30 s.
 
 5.  **Reliability**:
-    *   **WiFi recovery**: A lost connection is retried every 15 s, fully re-established after 2 minutes, and the clock restarts cleanly after 10 minutes offline. Nothing is fetched while offline; everything stale refreshes as soon as WiFi is back.
+    *   **WiFi recovery**: A lost connection is retried every 15 s, fully re-established after 2 minutes, and the clock restarts cleanly after 10 minutes offline. Nothing is fetched while offline; everything stale refreshes as soon as WiFi is back. After 10 seconds without a connection, every screen shows "No WiFi" next to the time.
     *   **No hangs**: Every request has connect, TLS and read timeouts that fit inside the network task's watchdog; failures back off (30 s up to 15 min) and weather falls back to Open-Meteo.
     *   **Diagnostics**: The settings page Status section and the long-press info overlay show the last reset reason, WiFi drops with the last reason, memory and stack headroom. The serial log prints a `MON:` line every minute and `BOOT: last reset: ...` at startup.
 
