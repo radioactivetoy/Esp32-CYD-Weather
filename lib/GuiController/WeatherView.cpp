@@ -543,19 +543,5 @@ void WeatherView::show(const WeatherData &data, int anim, int forecastMode) {
         list, 100 + GuiController::getCityIndex() * 10 + forecastMode);
   }
 
-  // Animation
-  lv_scr_load_anim_t anim_type = LV_SCR_LOAD_ANIM_NONE;
-  if (anim == 1)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_LEFT;
-  else if (anim == -1)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_RIGHT;
-  else if (anim == 2)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_BOTTOM;
-  else if (anim == -2)
-    anim_type = LV_SCR_LOAD_ANIM_MOVE_TOP;
-  else if (anim == 3)
-    anim_type = LV_SCR_LOAD_ANIM_FADE_ON;
-
-  int time = (anim == 0) ? 0 : 300;
-  lv_scr_load_anim(new_scr, anim_type, time, 0, true);
+  GuiController::loadScreen(new_scr, anim);
 }
