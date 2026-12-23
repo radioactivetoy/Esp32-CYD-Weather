@@ -111,6 +111,26 @@ static void dropPartialLastDay(WeatherData &data) {
     data.daily[last] = DailyForecast();
 }
 
+// Added to the Open-Meteo requests: rain in 15-minute steps, from now on
+static const char RAIN_QUERY[] =
+    "&minutely_15=precipitation&forecast_minutely_15=13";
+
+static void parseRainNowcast(WeatherData &data, JsonDocument &doc) {
+  JsonArray times = doc["minutely_15"]["time"];
+  JsonArray mm = doc["minutely_15"]["precipitation"];
+  uint32_t end = isoLocalToEpoch(times[0] | "", doc["utc_offset_seconds"] | 0L);
+  if (end == 0)
+    return;
+  // Each value is the sum over the 15 minutes *before* its time
+  data.rain.start = end - RainNowcast::SLOT_S;
+  for (JsonVariant v : mm) {
+    if (v.isNull() || data.rain.count >= RainNowcast::SLOTS)
+      break;
+    data.rain.tenths[data.rain.count++] =
+        constrain(lroundf(v.as<float>() * 10.0f), 0L, 255L);
+  }
+}
+
 // Opens an HTTPS GET; returns true only on HTTP 200.
 // timeoutMs covers TCP connect and each read. With the 20s TLS cap a
 // request tops out around 2 x timeoutMs + 20s: < 45s even for the 12s OWM
@@ -153,7 +173,8 @@ bool WeatherService::updateWeather(WeatherData &data, float lat, float lon,
     return false;
 
   // OWM's free forecast lacks UV, gives "today" high/low only for the hours
-  // left, and covers ~6 days. One small Open-Meteo request fills that in.
+  // left, covers ~6 days, and has no 15-minute rain. One small Open-Meteo
+  // request fills that in.
   if (data.hourlyStepHours == 3) { // OWM forecast was used
     supplementOpenMeteoDaily(data, lat, lon);
     dropPartialLastDay(data);
@@ -301,7 +322,8 @@ bool WeatherService::updateForecastOpenMeteo(WeatherData &data, float lat,
       "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
       "precipitation_probability_max,sunrise,sunset,uv_index_max"
       "&hourly=temperature_2m,weather_code,precipitation_probability,is_day"
-      "&timezone=auto&past_days=1";
+      "&timezone=auto&past_days=1" +
+      RAIN_QUERY;
 
   Serial.println("Fetching Open-Meteo: " + url);
   bool ok = false;
@@ -314,6 +336,7 @@ bool WeatherService::updateForecastOpenMeteo(WeatherData &data, float lat,
     } else if (doc["current"].is<JsonObject>()) {
       ok = true;
       data.hourlyStepHours = 1;
+      parseRainNowcast(data, doc);
 
       JsonObject current = doc["current"];
       data.currentTemp = current["temperature_2m"];
@@ -598,13 +621,16 @@ void WeatherService::supplementOpenMeteoDaily(WeatherData &data, float lat,
       "&longitude=" + String(lon, 4) +
       "&daily=uv_index_max,temperature_2m_max,temperature_2m_min,"
       "weather_code,precipitation_probability_max"
-      "&timezone=auto&forecast_days=7";
+      "&timezone=auto&forecast_days=7" +
+      RAIN_QUERY;
 
   Serial.printf("Fetching Open-Meteo daily supplement: %.4f, %.4f\n", lat,
                 lon);
   if (httpsGet(http, client, url, 8000)) {
     JsonDocument doc;
     DeserializationError error = deserializeJson(doc, http.getStream());
+    if (!error)
+      parseRainNowcast(data, doc);
     JsonObject daily = doc["daily"];
     JsonArray days = daily["time"];
     if (error || days.size() == 0) {

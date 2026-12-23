@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RainNowcast.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -42,6 +43,7 @@ struct WeatherData {
   float uvIndex = -1; // Today's max UV index, -1 = unknown
   int hourlyStepHours = 1; // 1 = Open-Meteo hourly, 3 = OWM 3-hour slots
   uint32_t lastUpdate = 0; // millis() of last successful update, 0 = no data
+  RainNowcast rain;        // Next hours in 15-minute steps
   DailyForecast daily[7];
   HourlyForecast hourly[24];
 };

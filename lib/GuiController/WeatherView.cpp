@@ -3,6 +3,7 @@
 #include "GuiController.h"
 #include "Theme.h"
 #include <cstdio>
+#include <ctime>
 
 LV_FONT_DECLARE(lv_font_montserrat_14);
 LV_FONT_DECLARE(lv_font_montserrat_16);
@@ -18,6 +19,12 @@ static int dayOfWeek(int y, int m, int d) {
   if (m < 3)
     y -= 1;
   return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+RainOutlook WeatherView::shownRain;
+
+bool WeatherView::rainLineOutdated(const WeatherData &data) {
+  return !(rainOutlook(data.rain, time(nullptr)) == shownRain);
 }
 
 // "YYYY-MM-DD" -> "Wed 8" (output must hold at least 16 chars)
@@ -330,8 +337,32 @@ void WeatherView::show(const WeatherData &data, int anim, int forecastMode) {
 
     Theme::divider(bg_grad, colA - 6, 148, 240 - 2 * (colA - 6));
 
+    // Rain within 2 hours: a line with one bar per 15 minutes. The details
+    // grid closes up to make room; without rain the line isn't there.
+    shownRain = rainOutlook(data.rain, time(nullptr));
+    if (shownRain.rain) {
+      const lv_coord_t barW = 7, barGap = 2, barMaxH = 18, bottom = 171;
+      const lv_coord_t barsX =
+          240 - colA - RainOutlook::BARS * (barW + barGap) + barGap;
+      lv_obj_t *l =
+          Theme::label(bg_grad, shownRain.text, &Theme::body, Theme::RAIN);
+      lv_obj_set_pos(l, colA, 152);
+      for (int i = 0; i < RainOutlook::BARS; i++) {
+        bool wet = shownRain.bars[i] > 0;
+        lv_coord_t h = wet ? rainBarHeight(shownRain.bars[i], 4, barMaxH) : 2;
+        lv_obj_t *bar = plainBox(bg_grad);
+        lv_obj_set_size(bar, barW, h);
+        lv_obj_set_pos(bar, barsX + i * (barW + barGap), bottom - h);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(
+            bar, lv_color_hex(wet ? Theme::RAIN : Theme::DIVIDER), 0);
+      }
+    }
+
     // Details grid: 2 columns x 4 rows of label / value
-    auto rowY = [](int r) -> lv_coord_t { return 156 + r * 40; };
+    const lv_coord_t gridY = shownRain.rain ? 176 : 156;
+    const lv_coord_t gridStep = shownRain.rain ? 36 : 40;
+    auto rowY = [=](int r) -> lv_coord_t { return gridY + r * gridStep; };
 
     snprintf(buf, sizeof(buf), "%.0f\xC2\xB0", data.currentFeelsLike);
     Theme::cell(bg_grad, colA, rowY(0), "Feels like", buf);

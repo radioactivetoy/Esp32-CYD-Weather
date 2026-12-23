@@ -260,6 +260,10 @@ void DataManager::networkTask(void *parameter) {
     if (ok) {
       temp.cityName = c.resolvedName.length() > 0 ? c.resolvedName : c.cityName;
       temp.lastUpdate = t;
+      // The rain forecast comes from a request that may fail on its own: keep
+      // the previous one, which is timestamped and expires by itself
+      if (temp.rain.count == 0)
+        temp.rain = c.data.rain;
       xSemaphoreTake(dataMutex, portMAX_DELAY);
       c.data = temp;
       c.lastUpdate = t;

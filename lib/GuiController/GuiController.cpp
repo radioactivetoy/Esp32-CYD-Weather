@@ -139,7 +139,7 @@ static bool sameWeatherDisplay(const WeatherData &a, const WeatherData &b) {
       a.windDirection != b.windDirection ||
       a.currentRainProb != b.currentRainProb || a.isNight != b.isNight ||
       a.sunrise != b.sunrise || a.sunset != b.sunset ||
-      a.uvIndex != b.uvIndex)
+      a.uvIndex != b.uvIndex || !(a.rain == b.rain))
     return false;
   for (int i = 0; i < 7; i++)
     if (!sameDaily(a.daily[i], b.daily[i]))
@@ -677,6 +677,10 @@ void GuiController::setActiveTimeLabel(lv_obj_t *label) {
 void GuiController::updateTime() {
   BusView::tick(); // Live bus ETA countdown (no-op unless the bus screen is up)
   refreshStatusDot(); // Turns red once data goes stale, without a rebuild
+  if (currentApp == APP_WEATHER && forecastMode == 0 &&
+      cachedWeather.lastUpdate != 0 &&
+      WeatherView::rainLineOutdated(cachedWeather))
+    requestRefresh(); // "Rain in 25 min" -> "20 min"; at most every few minutes
 
   if (activeTimeLabel == NULL)
     return;
