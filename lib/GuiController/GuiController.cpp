@@ -14,18 +14,35 @@
 static const uint16_t screenWidth = 240;
 static const uint16_t screenHeight = 320;
 static lv_disp_draw_buf_t draw_buf;
-static const uint32_t drawBufLines = 30;
-static lv_color_t buf[screenWidth * drawBufLines];
+// Two buffers: LVGL draws into one while DMA sends the other to the screen.
+// Together they take the same RAM as the single 30-line buffer before them.
+static const uint32_t drawBufLines = 15;
+static const uint32_t drawBufPixels = screenWidth * drawBufLines;
+static_assert(drawBufPixels % 2 == 0, "swapBytes() works on pixel pairs");
+// Static = internal, DMA-capable RAM; aligned for the 32-bit access below
+static lv_color_t buf1[drawBufPixels] __attribute__((aligned(4)));
+static lv_color_t buf2[drawBufPixels] __attribute__((aligned(4)));
 TFT_eSPI tft = TFT_eSPI();
+
+// The screen wants each pixel's high byte first; LVGL draws low byte first.
+// Two pixels at a time. An odd count also swaps the unused pixel after the
+// area, which is still inside the buffer.
+static void swapBytes(lv_color_t *pixels, uint32_t count) {
+  typedef uint32_t __attribute__((may_alias)) pixel_pair_t;
+  pixel_pair_t *p = (pixel_pair_t *)pixels;
+  for (uint32_t pairs = (count + 1) / 2; pairs > 0; pairs--, p++)
+    *p = ((*p & 0x00FF00FF) << 8) | ((*p >> 8) & 0x00FF00FF);
+}
 
 void my_disp_flush(lv_disp_drv_t *disp, const lv_area_t *area,
                    lv_color_t *color_p) {
   uint32_t w = (area->x2 - area->x1 + 1);
   uint32_t h = (area->y2 - area->y1 + 1);
-  tft.startWrite();
-  tft.setAddrWindow(area->x1, area->y1, w, h);
-  tft.pushColors((uint16_t *)&color_p->full, w * h, true);
-  tft.endWrite();
+  swapBytes(color_p, w * h); // While the previous part is still being sent
+  // Waits for the previous part, then starts this one and returns
+  tft.pushImageDMA(area->x1, area->y1, w, h, (const uint16_t *)color_p);
+  // Ready already: LVGL draws next into the other buffer, which the wait
+  // above has just freed, and this one stays untouched until the next flush.
   lv_disp_flush_ready(disp);
 }
 
@@ -228,7 +245,12 @@ void GuiController::init() {
   Theme::init();
   tft.begin();
   tft.setRotation(0);
-  lv_disp_draw_buf_init(&draw_buf, buf, NULL, screenWidth * drawBufLines);
+  tft.initDMA();
+  tft.setSwapBytes(false); // my_disp_flush does it
+  // Kept open for good: the screen is alone on this SPI bus, and endWrite()
+  // would wait for the transfer that should run in the background.
+  tft.startWrite();
+  lv_disp_draw_buf_init(&draw_buf, buf1, buf2, drawBufPixels);
   static lv_disp_drv_t disp_drv;
   lv_disp_drv_init(&disp_drv);
   disp_drv.hor_res = screenWidth;
