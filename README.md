@@ -14,7 +14,7 @@ The interface relies on intuitive **Touch Gestures**:
 | **Toggle View** | **Tap Screen (Weather)** | **Weather**: Cycle Views (Current → Hourly → Daily) |
 | **Refresh Now** | **Long-press screen** | Refreshes the current app immediately |
 | **Device Info** | **Long-press header** | WiFi, IP, uptime, memory; tap to close |
-| **Refresh Data** | **Auto / Swipe / Tap** | **Bus**: Auto-refreshes on entry, on tap, & every 60s <br> **Stock**: 5 min <br> **Weather**: 15 min (10 min when switching city) |
+| **Refresh Data** | **Auto / Swipe / Tap** | **Bus**: Auto-refreshes on entry, on tap, & every 60s <br> **Stock**: 5 min <br> **Weather**: 15 min for the city on screen and the first city, 60 min for the others (switching to a city refreshes it if older than 10 min) |
 
 ## ✨ Features (Polished)
 
@@ -42,7 +42,7 @@ The interface relies on intuitive **Touch Gestures**:
     *   **Night mode** (optional): Screen and status LED off between set hours; tap to wake them for 30 s.
 
 5.  **Reliability**:
-    *   **WiFi recovery**: A lost connection is retried every 15 s, fully re-established after 2 minutes, and the clock restarts cleanly after 10 minutes offline. Nothing is fetched while offline; everything stale refreshes as soon as WiFi is back. After 10 seconds without a connection, every screen shows "No WiFi" next to the time.
+    *   **WiFi recovery**: A lost connection is retried every 15 s, fully re-established after 2 minutes, and the clock restarts cleanly after 10 minutes offline. Nothing is fetched while offline; stale data refreshes as soon as WiFi is back. After 10 seconds without a connection, every screen shows "No WiFi" next to the time.
     *   **No hangs**: Every request has connect, TLS and read timeouts that fit inside the network task's watchdog; failures back off (30 s up to 15 min) and weather falls back to Open-Meteo.
     *   **Diagnostics**: The settings page Status section and the long-press info overlay show the last reset reason, WiFi drops with the last reason, memory and stack headroom. The serial log prints a `MON:` line every minute and `BOOT: last reset: ...` at startup.
 

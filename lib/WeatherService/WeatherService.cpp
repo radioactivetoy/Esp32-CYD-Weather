@@ -322,7 +322,7 @@ bool WeatherService::updateForecastOpenMeteo(WeatherData &data, float lat,
       "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
       "precipitation_probability_max,sunrise,sunset,uv_index_max"
       "&hourly=temperature_2m,weather_code,precipitation_probability,is_day"
-      "&timezone=auto&past_days=1" +
+      "&timezone=auto&forecast_days=7&forecast_hours=24" +
       RAIN_QUERY;
 
   Serial.println("Fetching Open-Meteo: " + url);
@@ -348,59 +348,43 @@ bool WeatherService::updateForecastOpenMeteo(WeatherData &data, float lat,
       data.windDirection = current["wind_direction_10m"];
       data.isNight = (current["is_day"] | 1) == 0;
 
-      // Daily: index 0 is yesterday (past_days=1), so shift by one.
+      // Daily: index 0 is the city's today
       JsonArray dayTimes = doc["daily"]["time"];
       for (int i = 0; i < 7; i++) {
-        int jsonIdx = i + 1;
-        if (jsonIdx >= (int)dayTimes.size())
+        if (i >= (int)dayTimes.size())
           break;
-        data.daily[i].date = dayTimes[jsonIdx].as<String>();
-        data.daily[i].maxTemp = doc["daily"]["temperature_2m_max"][jsonIdx];
-        data.daily[i].minTemp = doc["daily"]["temperature_2m_min"][jsonIdx];
+        data.daily[i].date = dayTimes[i].as<String>();
+        data.daily[i].maxTemp = doc["daily"]["temperature_2m_max"][i];
+        data.daily[i].minTemp = doc["daily"]["temperature_2m_min"][i];
         data.daily[i].weatherCode =
-            doc["daily"]["weather_code"][jsonIdx] | -1;
+            doc["daily"]["weather_code"][i] | -1;
         data.daily[i].pop =
-            (doc["daily"]["precipitation_probability_max"][jsonIdx] | 0) /
+            (doc["daily"]["precipitation_probability_max"][i] | 0) /
             100.0f;
       }
 
-      data.uvIndex = doc["daily"]["uv_index_max"][1] | -1.0f; // Today
+      data.uvIndex = doc["daily"]["uv_index_max"][0] | -1.0f; // Today
 
-      // Today's sun times ("YYYY-MM-DDTHH:MM", already city-local); index 1
-      // is today because of past_days=1
-      String rise = doc["daily"]["sunrise"][1] | "";
-      String set = doc["daily"]["sunset"][1] | "";
+      // Today's sun times ("YYYY-MM-DDTHH:MM", already city-local)
+      String rise = doc["daily"]["sunrise"][0] | "";
+      String set = doc["daily"]["sunset"][0] | "";
       if (rise.length() >= 16)
         data.sunrise = rise.substring(11, 16);
       if (set.length() >= 16)
         data.sunset = set.substring(11, 16);
 
-      // Hourly: yesterday occupies 0..23, today starts at 24. Skip the hours
-      // already past *in the city's own time zone*, not the device's.
+      // Hourly: forecast_hours starts the list at the current hour
       JsonArray h_time = doc["hourly"]["time"];
-      int startIdx = 24;
-      long offset = doc["utc_offset_seconds"] | 0L;
-      struct tm local;
-      if (clockIsSet()) {
-        toCityLocal(time(nullptr), offset, local);
-        startIdx = 24 + local.tm_hour;
-      } else if (getLocalTime(&local, 10)) {
-        startIdx = 24 + local.tm_hour;
-      }
-
-      for (int i = 0; i < 24; i++) {
-        int idx = startIdx + i;
-        if (idx >= (int)h_time.size())
-          break;
+      for (int i = 0; i < 24 && i < (int)h_time.size(); i++) {
         // "YYYY-MM-DDTHH:MM" -> "YYYY-MM-DD HH:MM"
-        String t = h_time[idx].as<String>();
+        String t = h_time[i].as<String>();
         t.replace("T", " ");
         data.hourly[i].time = t;
-        data.hourly[i].temp = doc["hourly"]["temperature_2m"][idx];
-        data.hourly[i].weatherCode = doc["hourly"]["weather_code"][idx] | -1;
+        data.hourly[i].temp = doc["hourly"]["temperature_2m"][i];
+        data.hourly[i].weatherCode = doc["hourly"]["weather_code"][i] | -1;
         data.hourly[i].pop =
-            (doc["hourly"]["precipitation_probability"][idx] | 0) / 100.0f;
-        data.hourly[i].isNight = (doc["hourly"]["is_day"][idx] | 1) == 0;
+            (doc["hourly"]["precipitation_probability"][i] | 0) / 100.0f;
+        data.hourly[i].isNight = (doc["hourly"]["is_day"][i] | 1) == 0;
       }
       data.currentRainProb = data.hourly[0].pop;
     } else {

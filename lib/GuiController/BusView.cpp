@@ -48,11 +48,16 @@ static void setHidden(lv_obj_t *obj, bool hidden) {
     lv_obj_clear_flag(obj, LV_OBJ_FLAG_HIDDEN);
 }
 
-// "No buses right now." or, when the data is old, since when there is none
+// "No buses right now." or, when the data is old, that new data is on its way
+// (usual when opening the screen) or since when there is none
 static void setNoRowsText(lv_obj_t *label) {
   uint32_t ageMs = millis() - liveFetchedAt;
   if (ageMs <= NO_LIVE_DATA_MS) {
     lv_label_set_text(label, "No buses right now.");
+    return;
+  }
+  if (DataManager::isBusUpdating(GuiController::getBusIndex())) {
+    lv_label_set_text(label, "Fetching arrivals...");
     return;
   }
   time_t now = time(nullptr);
