@@ -115,9 +115,19 @@ static void dropPartialLastDay(WeatherData &data) {
 static const char RAIN_QUERY[] =
     "&minutely_15=precipitation&forecast_minutely_15=13";
 
-static void parseRainNowcast(WeatherData &data, JsonDocument &doc) {
+// Where Open-Meteo's default model choice only has hourly rain spread evenly
+// over the 15-minute steps (checked for Spain, Italy and England), while
+// Meteo-France's AROME model has the real thing. France gets AROME either
+// way; Germany and the Alps are better off with the default.
+static bool useAromeRain(float lat, float lon) {
+  return lat >= 38.5f && lat <= 54.0f && lon >= -9.0f &&
+         lon <= (lat > 46.0f ? 7.0f : 13.0f);
+}
+
+static void parseRainNowcast(WeatherData &data, JsonDocument &doc,
+                             const char *key = "precipitation") {
   JsonArray times = doc["minutely_15"]["time"];
-  JsonArray mm = doc["minutely_15"]["precipitation"];
+  JsonArray mm = doc["minutely_15"][key];
   uint32_t end = isoLocalToEpoch(times[0] | "", doc["utc_offset_seconds"] | 0L);
   if (end == 0)
     return;
@@ -171,6 +181,8 @@ bool WeatherService::updateWeather(WeatherData &data, float lat, float lon,
     forecastOk = updateForecastOpenMeteo(data, lat, lon);
   if (!forecastOk)
     return false;
+  if (data.hourlyStepHours == 1 && useAromeRain(lat, lon))
+    updateRainArome(data, lat, lon);
 
   // OWM's free forecast lacks UV, gives "today" high/low only for the hours
   // left, covers ~6 days, and has no 15-minute rain. One small Open-Meteo
@@ -322,8 +334,11 @@ bool WeatherService::updateForecastOpenMeteo(WeatherData &data, float lat,
       "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
       "precipitation_probability_max,sunrise,sunset,uv_index_max"
       "&hourly=temperature_2m,weather_code,precipitation_probability,is_day"
-      "&timezone=auto&past_days=1" +
-      RAIN_QUERY;
+      "&timezone=auto&past_days=1";
+  // A second model here would double the large hourly part of the response,
+  // so AROME rain has its own small request (updateRainArome)
+  if (!useAromeRain(lat, lon))
+    url += RAIN_QUERY;
 
   Serial.println("Fetching Open-Meteo: " + url);
   bool ok = false;
@@ -612,6 +627,25 @@ bool WeatherService::updateCurrentWeatherOWM(WeatherData &data, float lat,
   return ok;
 }
 
+void WeatherService::updateRainArome(WeatherData &data, float lat, float lon) {
+  WiFiClientSecure client;
+  HTTPClient http;
+  String url =
+      "https://api.open-meteo.com/v1/forecast?latitude=" + String(lat, 4) +
+      "&longitude=" + String(lon, 4) +
+      "&timezone=auto&models=meteofrance_seamless" + RAIN_QUERY;
+
+  Serial.printf("Fetching AROME rain: %.4f, %.4f\n", lat, lon);
+  if (httpsGet(http, client, url, 8000)) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, http.getStream()))
+      parseRainNowcast(data, doc);
+  }
+  // Failure is fine: DataManager keeps the previous rain forecast
+  http.end();
+  client.stop();
+}
+
 void WeatherService::supplementOpenMeteoDaily(WeatherData &data, float lat,
                                               float lon) {
   WiFiClientSecure client;
@@ -623,6 +657,11 @@ void WeatherService::supplementOpenMeteoDaily(WeatherData &data, float lat,
       "weather_code,precipitation_probability_max"
       "&timezone=auto&forecast_days=7" +
       RAIN_QUERY;
+  // With two models, every field name gets the model as a suffix
+  const bool arome = useAromeRain(lat, lon);
+  const String suffix = arome ? "_best_match" : "";
+  if (arome)
+    url += "&models=best_match,meteofrance_seamless";
 
   Serial.printf("Fetching Open-Meteo daily supplement: %.4f, %.4f\n", lat,
                 lon);
@@ -630,8 +669,15 @@ void WeatherService::supplementOpenMeteoDaily(WeatherData &data, float lat,
     JsonDocument doc;
     DeserializationError error = deserializeJson(doc, http.getStream());
     if (!error)
-      parseRainNowcast(data, doc);
+      parseRainNowcast(data, doc,
+                       arome ? "precipitation_meteofrance_seamless"
+                             : "precipitation");
     JsonObject daily = doc["daily"];
+    JsonArray maxTemps = daily["temperature_2m_max" + suffix];
+    JsonArray minTemps = daily["temperature_2m_min" + suffix];
+    JsonArray uvs = daily["uv_index_max" + suffix];
+    JsonArray codes = daily["weather_code" + suffix];
+    JsonArray pops = daily["precipitation_probability_max" + suffix];
     JsonArray days = daily["time"];
     if (error || days.size() == 0) {
       Serial.println("Supplement: no usable data");
@@ -645,11 +691,11 @@ void WeatherService::supplementOpenMeteoDaily(WeatherData &data, float lat,
 
       for (size_t j = 0; j < days.size(); j++) {
         String date = days[j].as<String>();
-        float maxT = daily["temperature_2m_max"][j] | NAN;
-        float minT = daily["temperature_2m_min"][j] | NAN;
+        float maxT = maxTemps[j] | NAN;
+        float minT = minTemps[j] | NAN;
 
         if (date == data.daily[0].date)
-          data.uvIndex = daily["uv_index_max"][j] | -1.0f;
+          data.uvIndex = uvs[j] | -1.0f;
         if (isnan(maxT) || isnan(minT))
           continue;
 
@@ -674,8 +720,8 @@ void WeatherService::supplementOpenMeteoDaily(WeatherData &data, float lat,
         d.minTemp = minT;
         // Today keeps OWM's icon and rain chance for the hours left, if any
         if (idx > 0 || d.slots == 0) {
-          d.weatherCode = daily["weather_code"][j] | -1;
-          d.pop = (daily["precipitation_probability_max"][j] | 0) / 100.0f;
+          d.weatherCode = codes[j] | -1;
+          d.pop = (pops[j] | 0) / 100.0f;
         }
         d.slots = FULL_DAY_SLOTS;
       }

@@ -22,7 +22,7 @@ The interface relies on intuitive **Touch Gestures**:
     *   **Source**: OpenWeatherMap (5-Day / 3-Hour Forecast API) when an OWM key is set; otherwise Open-Meteo (no key needed, hourly data). Failed fetches back off (30s up to 15 min) instead of retrying every second.
     *   **Current**: Big temperature (colour-coded) with the weather icon, description and high/low, over a grid of Feels like, Rain, Humidity, Wind, UV index (with level), Air quality, Sunrise and Sunset.
     *   **Icons**: 21 [Meteocons](https://github.com/basmilius/weather-icons) with day/night variants, including sleet, hail and heavy rain. With OWM, the detailed condition codes are used so heavy rain, freezing rain and sleet are told apart.
-    *   **Rain in the next 2 hours**: When rain is coming, the current screen shows "Rain in 25 min" (or how long it will last) with one bar per 15 minutes, from Open-Meteo.
+    *   **Rain in the next 2 hours**: When rain is coming, the current screen shows "Rain in 25 min" (or how long it will last) with one bar per 15 minutes, from Open-Meteo. In Spain, France, Italy and England it uses the AROME model, which has real 15-minute data there.
     *   **Rain Probability**: In the details grid and in the forecast lists.
     *   **Hourly**: Scrollable 12-row forecast: every 3 hours over the next 36h (OWM) or every 2 hours over 24h (Open-Meteo).
     *   **Daily**: 7-day forecast with high/low temps and mid-day icons. With OWM, today's full-day high/low, UV and the days beyond OWM's range come from one extra Open-Meteo request.

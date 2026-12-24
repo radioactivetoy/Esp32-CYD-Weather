@@ -70,7 +70,10 @@ private:
                                      const String &apiKey);
   static bool updateCurrentWeatherOWM(WeatherData &data, float lat, float lon,
                                       const String &apiKey);
-  // OWM only: UV, and full-day figures for days OWM lacks or covers in part
+  // Keyless path only: 15-minute rain, see useAromeRain()
+  static void updateRainArome(WeatherData &data, float lat, float lon);
+  // OWM only: UV, 15-minute rain, and full-day figures for days OWM lacks or
+  // covers in part
   static void supplementOpenMeteoDaily(WeatherData &data, float lat,
                                        float lon);
   static void updateAirQualityOWM(WeatherData &data, float lat, float lon,
