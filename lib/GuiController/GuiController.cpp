@@ -387,15 +387,17 @@ void GuiController::applyStockData(const std::vector<StockItem> &data) {
 
 void GuiController::onStatusChanged() {
   // Placeholder screens show "Fetching..." text that depends on the status,
-  // so those are rebuilt; normal screens only recolour the dot.
+  // so those are rebuilt; normal screens are updated in place.
   bool placeholder =
       (currentApp == APP_WEATHER && cachedWeather.lastUpdate == 0) ||
       (currentApp == APP_BUS && cachedBus.lastUpdate == 0 &&
        cachedBus.arrivals.empty());
-  if (placeholder)
+  if (placeholder) {
     requestRefresh();
-  else
+  } else {
     refreshStatusDot();
+    BusView::tick(); // Its "no live data" message depends on the status too
+  }
 }
 
 // --- STATUS DOT ---
